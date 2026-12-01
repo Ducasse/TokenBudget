@@ -66,6 +66,31 @@ TokenConsumerPresenterTest >> testAutoFillIsSavedInTheProfile [
 ]
 
 { #category : 'tests' }
+TokenConsumerPresenterTest >> testCheckingAutoFillSavesIt [
+
+	presenter autoFillCheckBox state: true.
+	self assert: (TokenProfileStore loadFrom: file) selected autoFill
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testCheckingAutoFillTakesClaudeUsage [
+
+	usage week: 41.2 resetAt: nil.
+	presenter autoFillCheckBox state: true.
+	self assert: presenter weekInput number equals: 41.2.
+	self assert: (TokenProfileStore loadFrom: file) selected weekConsumed equals: 41.2
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testCheckingAutoFillWithNoCaptureKeepsTheTypedValues [
+
+	presenter weekInput number: 70.
+	presenter autoFillCheckBox state: true.
+	self assert: presenter weekInput number equals: 70.
+	self assert: presenter usageLabel label equals: 'Nothing captured from Claude Code yet: the typed values are used.'
+]
+
+{ #category : 'tests' }
 TokenConsumerPresenterTest >> testRemoveSelectedProfile [
 
 	presenter addProfileNamed: 'work'.
@@ -179,6 +204,17 @@ TokenConsumerPresenterTest >> testSelectingAProfileShowsIt [
 	presenter profileList selectItem: 'Default'.
 	self assert: presenter weekInput number equals: 50.
 	self assert: store selected name equals: 'Default'
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testSelectingAProfileWithAutoFillDoesNotFillIt [
+
+	(store addProfileNamed: 'work')
+		week: 10;
+		autoFill: true.
+	usage week: 41.2 resetAt: nil.
+	presenter := self newPresenter.
+	self assert: presenter weekInput number equals: 10
 ]
 
 { #category : 'tests' }

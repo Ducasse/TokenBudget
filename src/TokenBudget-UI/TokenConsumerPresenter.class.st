@@ -11,12 +11,65 @@ TokenConsumerPresenter exampleRun
 ## Design Rationale
 
 - The weekly reset and the night are kept in the profile, so that day after day only the weekly consumption (and optionally the session) is updated, or nothing at all with the auto-fill.
-- Edits are taken into the profile when running, not when typed: switching profiles shows the saved values.
+- Edits are taken into the profile when running, not when typed: switching profiles shows the saved values. Checking ""Fill from Claude Code"" is the exception: it fills and saves the profile at once, so the user sees what Claude Code reported without running.
 - The file, the clock and the usage reader are replaceable (`file:`, `clock:`, `usageReader:`), so that the tool can work on memory files and fixed moments.
 
 ## Usage
 
 The user opens me with `TokenConsumerPresenter open`, on the profiles of the preference file. I am a mutable presenter: one per window.
+
+## Installation
+
+1. Load the code, the planner, this tool and their tests, in a Pharo image:
+
+```
+Metacello new
+	baseline: 'TokenBudget';
+	repository: 'github://Ducasse/TokenBudget:master/src';
+	load
+```
+
+2. For ""Fill from Claude Code"", make Claude Code copy its rate limits to the usage file of the profile, `~/.claude/token-usage.json` by default (`TokenProfile class>>defaultUsageFile`). Claude Code gives them only to its status line command, so add these lines to that script (the `statusLine` command in `~/.claude/settings.json`), after it has read its input with `input=$(cat)`:
+
+```
+if jq -e '.rate_limits' <<<""$input"" >/dev/null 2>&1; then
+  capture=~/.claude/token-usage.json
+  jq --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"" >""$capture.tmp"" \
+    && mv ""$capture.tmp"" ""$capture""
+fi
+```
+
+Or paste this prompt into a Claude Code session, which does step 2 (and step 1 when it can reach the Pharo image):
+
+```
+Set up the Pharo TokenBudget tool so that its ""Fill from Claude Code"" option works.
+
+1. If you have a Pharo MCP server connected, check whether the class TokenConsumerPresenter exists in the image. If not, load it by evaluating:
+   Metacello new baseline: 'TokenBudget'; repository: 'github://Ducasse/TokenBudget:master/src'; load
+   Without a Pharo MCP server, skip this step and tell me to run that expression in a Pharo playground.
+
+2. Make the Claude Code status line copy its rate limits to ~/.claude/token-usage.json, the file the tool reads.
+   - Check that jq is installed (`command -v jq`); if not, stop and tell me to install it (e.g. `brew install jq`).
+   - Read the statusLine entry of ~/.claude/settings.json.
+   - If there is one and it runs a script file, add the snippet below to that script, right after the line that reads standard input into a variable (e.g. input=$(cat)), using that variable name instead of input. If it reads stdin differently, adapt it so stdin is read once into input first. Keep the rest of the script as it is: the snippet prints nothing.
+   - If the statusLine is an inline command, or there is none, create ~/.claude/statusline.sh (executable) that reads input=$(cat), runs the snippet, and then prints what the status line showed before (or the model name: jq -r '.model.display_name' <<<""$input""), and point statusLine to it: { ""type"": ""command"", ""command"": ""~/.claude/statusline.sh"" }. Show me the change to settings.json before writing it.
+
+   Snippet:
+   if jq -e '.rate_limits' <<<""$input"" >/dev/null 2>&1; then
+     capture=~/.claude/token-usage.json
+     jq --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"" >""$capture.tmp"" \
+       && mv ""$capture.tmp"" ""$capture""
+   fi
+
+3. Check it: pipe a sample input to the script and show me its output and ~/.claude/token-usage.json:
+   echo '{""model"":{""display_name"":""Test""},""rate_limits"":{""five_hour"":{""used_percentage"":12,""resets_at"":1800000000},""seven_day"":{""used_percentage"":34,""resets_at"":1800300000}}}' | ~/.claude/statusline.sh
+   The file must hold captured_at and rate_limits with five_hour and seven_day. The real values replace the sample at the next status line refresh. Rate limits are only reported for a Claude subscription (Pro or Max).
+
+4. Tell me to open the tool with TokenConsumerPresenter open and to check ""Fill from Claude Code"".
+```
+
+The file is refreshed each time the status line is, and only for a Claude subscription: without one, Claude Code reports no rate limits and the typed values are used.
+
 "
 Class {
 	#name : 'TokenConsumerPresenter',
@@ -110,6 +163,18 @@ TokenConsumerPresenter >> autoFill: aProfile [
 		 stream nextPut: $. ])
 ]
 
+{ #category : 'private' }
+TokenConsumerPresenter >> autoFillChanged: aBoolean [
+	"When the user checks the auto-fill, take the fields and what Claude Code reported into the selected profile at once and save it. Showing a profile also sets the check box, to the value the profile already has: that change is ignored."
+
+	| profile |
+	profile := self model selected.
+	profile autoFill = aBoolean ifTrue: [ ^ self ].
+	self storeFieldsIn: profile at: clock value.
+	aBoolean ifTrue: [ self autoFill: profile ].
+	self save
+]
+
 { #category : 'accessing' }
 TokenConsumerPresenter >> autoFillCheckBox [
 
@@ -130,6 +195,7 @@ TokenConsumerPresenter >> connectPresenters [
 		name ifNotNil: [
 			self model selectNamed: name.
 			self showProfile ] ].
+	autoFillCheckBox whenChangedDo: [ :checked | self autoFillChanged: checked ].
 	self model ifNotNil: [ self refreshProfiles ]
 ]
 
@@ -490,6 +556,12 @@ TokenConsumerPresenter >> summaryLabel [
 TokenConsumerPresenter >> timeString: aDateAndTime [
 
 	^ String streamContents: [ :stream | aDateAndTime asTime print24: true showSeconds: false on: stream ]
+]
+
+{ #category : 'accessing' }
+TokenConsumerPresenter >> usageLabel [
+
+	^ usageLabel
 ]
 
 { #category : 'accessing' }
