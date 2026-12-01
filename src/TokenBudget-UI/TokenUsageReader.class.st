@@ -1,6 +1,7 @@
 "
 I read what Claude Code reports about its rate limits from a capture file: the weekly consumption and reset (`weekConsumed`, `weekResetAt`), the five-hour session consumption and reset (`sessionConsumed`, `sessionResetAt`) and when it was captured (`capturedAt`).
 The file is a JSON object holding the `rate_limits` that Claude Code gives to its status line command, percents from 0 to 100 and moments in epoch seconds, written by that command.
+From the history of the captures, appended by the same command next to the file (`token-usage-history.jsonl`, see `historyFileOf:`), I also estimate the `sessionShare`: the weekly percents that one full session burns.
 
 ## Examples
 
@@ -12,6 +13,7 @@ TokenConsumerPresenter exampleRun
 
 - Pharo cannot read the status line input of Claude Code, so a capture file bridges both; I only read it.
 - Each part can be missing (no subscription, no request yet in the session, window already reset): I leave it nil instead of failing, and `isAvailable` tells whether anything was read. A missing or invalid file gives an empty reader.
+- The session share is the sum of what the week counter moved over the sum of what the session counter moved, within each session window (same session and week resets), so that a reset never counts as a move. Below 20 session percents seen (`minimumSessionMoved`), the rounding of the counters makes it too rough: it stays nil.
 - My entry point is `fromFile:`, not `readFrom:`, which `Object class` already defines to evaluate Smalltalk source.
 
 ## Usage
@@ -26,7 +28,8 @@ Class {
 		'weekResetAt',
 		'sessionConsumed',
 		'sessionResetAt',
-		'capturedAt'
+		'capturedAt',
+		'sessionShare'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -39,6 +42,20 @@ TokenUsageReader class >> fromFile: aFileReference [
 	^ self new
 		  readFile: aFileReference;
 		  yourself
+]
+
+{ #category : 'accessing' }
+TokenUsageReader class >> historyFileOf: aFileReference [
+	"Answer the file where the status line appends every capture written to aFileReference: token-usage-history.jsonl next to token-usage.json."
+
+	^ aFileReference parent / (aFileReference basenameWithoutExtension , '-history.jsonl')
+]
+
+{ #category : 'defaults' }
+TokenUsageReader class >> minimumSessionMoved [
+	"Answer how many session percents must have been seen used before the session share is estimated: below, rounding of the counters makes it too rough."
+
+	^ 20
 ]
 
 { #category : 'accessing' }
@@ -60,20 +77,58 @@ TokenUsageReader >> isAvailable [
 	^ weekConsumed isNotNil or: [ sessionConsumed isNotNil ]
 ]
 
-{ #category : 'reading' }
-TokenUsageReader >> readFile: aFileReference [
-	"Fill me from aFileReference, a JSON object with the `rate_limits` given by Claude Code to its status line and an optional `captured_at`, both in epoch seconds. Missing parts stay nil."
+{ #category : 'testing' }
+TokenUsageReader >> isComplete [
+	"Answer whether both limits and their resets were read."
+
+	^ {
+		  weekConsumed.
+		  weekResetAt.
+		  sessionConsumed.
+		  sessionResetAt } allSatisfy: [ :each | each isNotNil ]
+]
+
+{ #category : 'private' }
+TokenUsageReader >> jsonIn: aString [
+	"Answer the JSON object in aString, or nil when it is not one."
 
 	| json |
-	aFileReference exists ifFalse: [ ^ self ].
-	json := [ STONJSON fromString: aFileReference contents ]
+	json := [ STONJSON fromString: aString ]
 		        on: Error
-		        do: [ ^ self ].
-	json isDictionary ifFalse: [ ^ self ].
-	json at: 'captured_at' ifPresent: [ :seconds | capturedAt := self dateAndTimeFrom: seconds ].
-	json at: 'rate_limits' ifPresent: [ :limits |
+		        do: [ ^ nil ].
+	json isDictionary ifFalse: [ ^ nil ].
+	^ json
+]
+
+{ #category : 'reading' }
+TokenUsageReader >> readCapture: aDictionary [
+	"Fill me from aDictionary, one capture of the rate limits."
+
+	aDictionary at: 'captured_at' ifPresent: [ :seconds | capturedAt := self dateAndTimeFrom: seconds ].
+	aDictionary at: 'rate_limits' ifPresent: [ :limits |
 		self window: 'seven_day' in: limits do: [ :percent :reset | self week: percent resetAt: reset ].
 		self window: 'five_hour' in: limits do: [ :percent :reset | self session: percent resetAt: reset ] ]
+]
+
+{ #category : 'reading' }
+TokenUsageReader >> readFile: aFileReference [
+	"Fill me from aFileReference, a JSON object with the `rate_limits` given by Claude Code to its status line and an optional `captured_at`, both in epoch seconds, and estimate the session share from the history file next to it. Missing parts stay nil."
+
+	aFileReference exists ifTrue: [ (self jsonIn: aFileReference contents) ifNotNil: [ :json | self readCapture: json ] ].
+	self readHistory: (self class historyFileOf: aFileReference)
+]
+
+{ #category : 'reading' }
+TokenUsageReader >> readHistory: aFileReference [
+	"Estimate the session share from aFileReference, the captures appended one per line, oldest first."
+
+	| captures |
+	aFileReference exists ifFalse: [ ^ self ].
+	captures := aFileReference contents lines collect: [ :line | self jsonIn: line ] thenSelect: [ :json | json isNotNil ].
+	sessionShare := self sessionShareFrom: (captures collect: [ :json |
+		                 self class new
+			                 readCapture: json;
+			                 yourself ])
 ]
 
 { #category : 'accessing' }
@@ -93,6 +148,36 @@ TokenUsageReader >> sessionConsumed [
 TokenUsageReader >> sessionResetAt [
 
 	^ sessionResetAt
+]
+
+{ #category : 'accessing' }
+TokenUsageReader >> sessionShare [
+
+	^ sessionShare
+]
+
+{ #category : 'accessing' }
+TokenUsageReader >> sessionShare: aPercent [
+
+	sessionShare := aPercent
+]
+
+{ #category : 'private' }
+TokenUsageReader >> sessionShareFrom: someCaptures [
+	"Answer the weekly percents that one full session burns, from how much the week and the session counters moved together within each session window of someCaptures, or nil when the session counters did not move enough."
+
+	| windows sessionMoved weekMoved |
+	windows := (someCaptures select: [ :each | each isComplete ]) groupedBy: [ :each |
+		           {
+			           (each sessionResetAt asUnixTime // 60).
+			           (each weekResetAt asUnixTime // 60) } ].
+	sessionMoved := 0.
+	weekMoved := 0.
+	windows do: [ :captures |
+		sessionMoved := sessionMoved + (captures last sessionConsumed - captures first sessionConsumed).
+		weekMoved := weekMoved + (captures last weekConsumed - captures first weekConsumed) ].
+	sessionMoved < self class minimumSessionMoved ifTrue: [ ^ nil ].
+	^ weekMoved * 100 / sessionMoved
 ]
 
 { #category : 'accessing' }

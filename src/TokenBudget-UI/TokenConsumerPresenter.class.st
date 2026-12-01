@@ -1,5 +1,5 @@
 "
-I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button and the plan as a table: day, percents to burn and weekly percents reached.
+I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button and the plan as a table: day, percents to burn, full sessions that burn them, weekly percents reached, and weekly percents to reach at least (below them, the following days cannot burn what is left). When the session share is known, the summary gives the latest start with full sessions, or what will be lost.
 Run (`run`) takes the fields, and when enabled what Claude Code reported (through a `TokenUsageReader`), into the selected profile, saves the store, and shows the plan of its `TokenConsumer`.
 
 ## Examples
@@ -29,13 +29,16 @@ Metacello new
 	load
 ```
 
-2. For ""Fill from Claude Code"", make Claude Code copy its rate limits to the usage file of the profile, `~/.claude/token-usage.json` by default (`TokenProfile class>>defaultUsageFile`). Claude Code gives them only to its status line command, so add these lines to that script (the `statusLine` command in `~/.claude/settings.json`), after it has read its input with `input=$(cat)`:
+2. For ""Fill from Claude Code"", make Claude Code copy its rate limits to the usage file of the profile, `~/.claude/token-usage.json` by default (`TokenProfile class>>defaultUsageFile`), and append them to the history next to it, `~/.claude/token-usage-history.jsonl`, from which the session share is estimated. Claude Code gives them only to its status line command, so add these lines to that script (the `statusLine` command in `~/.claude/settings.json`), after it has read its input with `input=$(cat)`:
 
 ```
 if jq -e '.rate_limits' <<<""$input"" >/dev/null 2>&1; then
   capture=~/.claude/token-usage.json
-  jq --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"" >""$capture.tmp"" \
-    && mv ""$capture.tmp"" ""$capture""
+  line=$(jq -c --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"")
+  percents='[.rate_limits.five_hour.used_percentage, .rate_limits.seven_day.used_percentage]'
+  [ ""$(jq -c ""$percents"" <<<""$line"")"" != ""$(jq -c ""$percents"" ""$capture"" 2>/dev/null)"" ] \
+    && printf '%s\n' ""$line"" >>~/.claude/token-usage-history.jsonl
+  printf '%s\n' ""$line"" >""$capture.tmp"" && mv ""$capture.tmp"" ""$capture""
 fi
 ```
 
@@ -48,27 +51,30 @@ Set up the Pharo TokenBudget tool so that its ""Fill from Claude Code"" option w
    Metacello new baseline: 'TokenBudget'; repository: 'github://Ducasse/TokenBudget:master/src'; load
    Without a Pharo MCP server, skip this step and tell me to run that expression in a Pharo playground.
 
-2. Make the Claude Code status line copy its rate limits to ~/.claude/token-usage.json, the file the tool reads.
+2. Make the Claude Code status line copy its rate limits to ~/.claude/token-usage.json, the file the tool reads, and append them to ~/.claude/token-usage-history.jsonl when they change, the history from which the tool estimates how much of the week one session burns.
    - Check that jq is installed (`command -v jq`); if not, stop and tell me to install it (e.g. `brew install jq`).
    - Read the statusLine entry of ~/.claude/settings.json.
-   - If there is one and it runs a script file, add the snippet below to that script, right after the line that reads standard input into a variable (e.g. input=$(cat)), using that variable name instead of input. If it reads stdin differently, adapt it so stdin is read once into input first. Keep the rest of the script as it is: the snippet prints nothing.
+   - If there is one and it runs a script file, add the snippet below to that script, right after the line that reads standard input into a variable (e.g. input=$(cat)), using that variable name instead of input. If it reads stdin differently, adapt it so stdin is read once into input first. If the script already writes token-usage.json, replace those lines with the snippet. Keep the rest of the script as it is: the snippet prints nothing.
    - If the statusLine is an inline command, or there is none, create ~/.claude/statusline.sh (executable) that reads input=$(cat), runs the snippet, and then prints what the status line showed before (or the model name: jq -r '.model.display_name' <<<""$input""), and point statusLine to it: { ""type"": ""command"", ""command"": ""~/.claude/statusline.sh"" }. Show me the change to settings.json before writing it.
 
    Snippet:
    if jq -e '.rate_limits' <<<""$input"" >/dev/null 2>&1; then
      capture=~/.claude/token-usage.json
-     jq --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"" >""$capture.tmp"" \
-       && mv ""$capture.tmp"" ""$capture""
+     line=$(jq -c --argjson now ""$(date +%s)"" '{captured_at: $now, rate_limits: .rate_limits}' <<<""$input"")
+     percents='[.rate_limits.five_hour.used_percentage, .rate_limits.seven_day.used_percentage]'
+     [ ""$(jq -c ""$percents"" <<<""$line"")"" != ""$(jq -c ""$percents"" ""$capture"" 2>/dev/null)"" ] \
+       && printf '%s\n' ""$line"" >>~/.claude/token-usage-history.jsonl
+     printf '%s\n' ""$line"" >""$capture.tmp"" && mv ""$capture.tmp"" ""$capture""
    fi
 
-3. Check it: pipe a sample input to the script and show me its output and ~/.claude/token-usage.json:
-   echo '{""model"":{""display_name"":""Test""},""rate_limits"":{""five_hour"":{""used_percentage"":12,""resets_at"":1800000000},""seven_day"":{""used_percentage"":34,""resets_at"":1800300000}}}' | ~/.claude/statusline.sh
-   The file must hold captured_at and rate_limits with five_hour and seven_day. The real values replace the sample at the next status line refresh. Rate limits are only reported for a Claude subscription (Pro or Max).
+3. Check it without touching my real files: run the script twice with HOME set to a new empty temporary folder (create its .claude subfolder first), with this sample input, then once with ""used_percentage"":60 for five_hour:
+   echo '{""model"":{""display_name"":""Test""},""rate_limits"":{""five_hour"":{""used_percentage"":12,""resets_at"":1800000000},""seven_day"":{""used_percentage"":34,""resets_at"":1800300000}}}' | HOME=<that folder> ~/.claude/statusline.sh
+   <that folder>/.claude/token-usage.json must hold captured_at and the last rate_limits, and <that folder>/.claude/token-usage-history.jsonl exactly 2 lines (an unchanged capture is not appended). Show me both, then delete the folder. Rate limits are only reported for a Claude subscription (Pro or Max).
 
-4. Tell me to open the tool with TokenConsumerPresenter open and to check ""Fill from Claude Code"".
+4. Tell me to open the tool from the Library menu of Pharo (Token budget) or with TokenConsumerPresenter open, and to check ""Fill from Claude Code"". The ""Session = week %"" field fills by itself once about 20 session percents have been used; until then it can be typed.
 ```
 
-The file is refreshed each time the status line is, and only for a Claude subscription: without one, Claude Code reports no rate limits and the typed values are used.
+The capture is refreshed each time the status line is, and only for a Claude subscription: without one, Claude Code reports no rate limits and the typed values are used.
 
 "
 Class {
@@ -94,7 +100,8 @@ Class {
 		'planTable',
 		'file',
 		'clock',
-		'usageReader'
+		'usageReader',
+		'sessionShareInput'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -120,6 +127,18 @@ TokenConsumerPresenter class >> instanceOnMemoryProfiles [
 	^ (self newApplication: SpApplication new model: TokenProfileStore new)
 		  file: FileSystem memory / 'profiles.ston';
 		  yourself
+]
+
+{ #category : 'world menu' }
+TokenConsumerPresenter class >> menuCommandOn: aBuilder [
+
+	<worldMenu>
+	(aBuilder item: 'Token budget')
+		action: [ self open ];
+		order: 45;
+		parent: #Tools;
+		help: 'Plan the weekly token budget of Claude day by day, filled from Claude Code.';
+		iconName: #calendar
 ]
 
 { #category : 'opening' }
@@ -250,10 +269,13 @@ TokenConsumerPresenter >> defaultLayout [
 					    add: sessionResetInput;
 					    yourself);
 				   nextRow;
+				   add: 'Session = week %';
+				   add: sessionShareInput;
+				   nextRow;
 				   add: autoFillCheckBox;
 				   add: usageFileInput;
 				   nextRow ])
-		  height: 160;
+		  height: 195;
 		  add: usageLabel expand: false;
 		  add: runButton expand: false;
 		  add: summaryLabel expand: false;
@@ -288,7 +310,9 @@ TokenConsumerPresenter >> initializePlanPresenters [
 	planTable
 		addColumn: (SpStringTableColumn title: 'Day' evaluated: [ :row | self dayString: row first ]);
 		addColumn: (SpStringTableColumn title: 'Burn %' evaluated: [ :row | row second printShowingDecimalPlaces: 1 ]);
-		addColumn: (SpStringTableColumn title: 'Week at %' evaluated: [ :row | row third printShowingDecimalPlaces: 1 ])
+		addColumn: (SpStringTableColumn title: 'Sessions' evaluated: [ :row | self optionalString: row fourth ]);
+		addColumn: (SpStringTableColumn title: 'Week at %' evaluated: [ :row | row third printShowingDecimalPlaces: 1 ]);
+		addColumn: (SpStringTableColumn title: 'Week at least %' evaluated: [ :row | self optionalString: row fifth ])
 ]
 
 { #category : 'initialization' }
@@ -344,6 +368,7 @@ TokenConsumerPresenter >> initializeUsagePresenters [
 		             yourself.
 	sessionInput := self newTextInput placeholder: 'optional'.
 	sessionResetInput := self newTextInput placeholder: 'HH:MM'.
+	sessionShareInput := self newTextInput placeholder: 'week % burnt by a full session, optional'.
 	autoFillCheckBox := self newCheckBox label: 'Fill from Claude Code'.
 	usageFileInput := self newTextInput.
 	usageLabel := self newLabel
@@ -368,6 +393,33 @@ TokenConsumerPresenter >> nightHoursInput [
 TokenConsumerPresenter >> nightStartInput [
 
 	^ nightStartInput
+]
+
+{ #category : 'private' }
+TokenConsumerPresenter >> numberIn: aTextInput [
+	"Answer the number typed in aTextInput, or nil when it is empty or not a number."
+
+	| text |
+	text := aTextInput text trimBoth.
+	text ifEmpty: [ ^ nil ].
+	^ Number readFrom: text ifFail: [ nil ]
+]
+
+{ #category : 'private' }
+TokenConsumerPresenter >> optionalString: aNumberOrNil [
+
+	^ aNumberOrNil ifNil: [ '' ] ifNotNil: [ :number | number printShowingDecimalPlaces: 1 ]
+]
+
+{ #category : 'private' }
+TokenConsumerPresenter >> percentString: aNumber [
+	"Answer aNumber rounded to one decimal, without decimals when it is whole."
+
+	| rounded |
+	rounded := (aNumber * 10) rounded / 10.
+	^ rounded isInteger
+		  ifTrue: [ rounded printString ]
+		  ifFalse: [ rounded printShowingDecimalPlaces: 1 ]
 ]
 
 { #category : 'accessing' }
@@ -451,18 +503,18 @@ TokenConsumerPresenter >> resetTimeInput [
 
 { #category : 'private' }
 TokenConsumerPresenter >> rowsOf: aTokenConsumer from: aDateAndTime [
-	"Answer one row per day: its date, the percents to burn that day and the weekly percents reached at its end."
+	"Answer one row per day: its date, the percents to burn that day, the weekly percents reached at its end, the full sessions that burn them (nil when the session share is unknown) and the weekly percents to reach at least by its end."
 
 	| reached |
 	reached := aTokenConsumer weekConsumed.
-	^ (aTokenConsumer planFrom: aDateAndTime)
-		  collect: [ :each |
-			  reached := reached + each value.
-			  {
-				  each key.
-				  each value.
-				  reached } ]
-		  as: Array
+	^ (aTokenConsumer planFrom: aDateAndTime) with: (aTokenConsumer weekMinimumsFrom: aDateAndTime) collect: [ :each :minimum |
+		  reached := reached + each value.
+		  {
+			  each key.
+			  each value.
+			  reached.
+			  (aTokenConsumer sessionsToBurn: each value).
+			  minimum value } ]
 ]
 
 { #category : 'actions' }
@@ -476,8 +528,8 @@ TokenConsumerPresenter >> run [
 	profile autoFill ifTrue: [ self autoFill: profile ].
 	self save.
 	consumer := profile consumerAt: now.
-	summaryLabel label: consumer summaryString.
-	planTable items: (self rowsOf: consumer from: now)
+	summaryLabel label: (consumer summaryStringAt: now).
+	planTable items: (self rowsOf: consumer from: now) asArray
 ]
 
 { #category : 'private' }
@@ -496,10 +548,7 @@ TokenConsumerPresenter >> sessionInput [
 TokenConsumerPresenter >> sessionPercent [
 	"Answer the typed session percent, or nil when the field is empty: the session is optional."
 
-	| text |
-	text := sessionInput text trimBoth.
-	text ifEmpty: [ ^ nil ].
-	^ Number readFrom: text ifFail: [ nil ]
+	^ self numberIn: sessionInput
 ]
 
 { #category : 'private' }
@@ -517,6 +566,12 @@ TokenConsumerPresenter >> sessionResetInput [
 	^ sessionResetInput
 ]
 
+{ #category : 'accessing' }
+TokenConsumerPresenter >> sessionShareInput [
+
+	^ sessionShareInput
+]
+
 { #category : 'private' }
 TokenConsumerPresenter >> showProfile [
 	"Fill the fields from the selected profile."
@@ -530,6 +585,7 @@ TokenConsumerPresenter >> showProfile [
 	weekInput number: profile weekConsumed.
 	sessionInput text: (profile sessionConsumed ifNil: [ '' ] ifNotNil: [ :percent | percent printString ]).
 	sessionResetInput text: (profile sessionResetAt ifNil: [ '' ] ifNotNil: [ :reset | self timeString: reset ]).
+	sessionShareInput text: (profile sessionShare ifNil: [ '' ] ifNotNil: [ :percent | self percentString: percent ]).
 	autoFillCheckBox state: profile autoFill.
 	usageFileInput text: profile usageFile
 ]
@@ -543,7 +599,8 @@ TokenConsumerPresenter >> storeFieldsIn: aProfile at: aDateAndTime [
 		week: weekInput number;
 		autoFill: autoFillCheckBox state;
 		usageFile: usageFileInput text trimBoth;
-		session: self sessionPercent resetAt: (self sessionResetAfter: aDateAndTime)
+		session: self sessionPercent resetAt: (self sessionResetAfter: aDateAndTime);
+		sessionShare: (self numberIn: sessionShareInput)
 ]
 
 { #category : 'accessing' }

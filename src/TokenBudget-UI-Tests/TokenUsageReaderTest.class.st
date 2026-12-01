@@ -15,12 +15,50 @@ TokenUsageReaderTest >> fullJson [
 ]
 
 { #category : 'running' }
+TokenUsageReaderTest >> line: aSessionPercent week: aWeekPercent sessionResetAt: anEpoch [
+
+	^ String streamContents: [ :stream |
+		  stream
+			  nextPutAll: '{"captured_at": 1764583200, "rate_limits": {"five_hour": {"used_percentage": ';
+			  print: aSessionPercent;
+			  nextPutAll: ', "resets_at": ';
+			  print: anEpoch;
+			  nextPutAll: '}, "seven_day": {"used_percentage": ';
+			  print: aWeekPercent;
+			  nextPutAll: ', "resets_at": 1765141200}}}' ]
+]
+
+{ #category : 'running' }
 TokenUsageReaderTest >> readJson: aString [
 
 	| file |
 	file := FileSystem memory / 'token-usage.json'.
 	file writeStreamDo: [ :stream | stream nextPutAll: aString ].
 	^ TokenUsageReader fromFile: file
+]
+
+{ #category : 'running' }
+TokenUsageReaderTest >> readJson: aString history: someLines [
+
+	| file |
+	file := FileSystem memory / 'token-usage.json'.
+	file writeStreamDo: [ :stream | stream nextPutAll: aString ].
+	file parent / 'token-usage-history.jsonl' writeStreamDo: [ :stream |
+		someLines do: [ :each | stream nextPutAll: each ] separatedBy: [ stream lf ] ].
+	^ TokenUsageReader fromFile: file
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testEstimatesTheSessionShareFromTheHistory [
+	"Two sessions: 50 session percents moved the week by 5, then 50 more by 5: a full session is 10 weekly percents."
+
+	self
+		assert: (self readJson: self fullJson history: {
+			 (self line: 10 week: 20 sessionResetAt: 1764590400).
+			 (self line: 60 week: 25 sessionResetAt: 1764590400).
+			 (self line: 20 week: 30 sessionResetAt: 1764608400).
+			 (self line: 70 week: 35 sessionResetAt: 1764608400) }) sessionShare
+		equals: 10
 ]
 
 { #category : 'tests' }
@@ -33,6 +71,20 @@ TokenUsageReaderTest >> testInvalidJsonIsNotAvailable [
 TokenUsageReaderTest >> testMissingFileIsNotAvailable [
 
 	self deny: (TokenUsageReader fromFile: FileSystem memory / 'missing.json') isAvailable
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testNoSessionShareWithTooFewSessionPercents [
+
+	self assert: (self readJson: self fullJson history: {
+		 (self line: 10 week: 20 sessionResetAt: 1764590400).
+		 (self line: 15 week: 21 sessionResetAt: 1764590400) }) sessionShare isNil
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testNoSessionShareWithoutHistory [
+
+	self assert: (self readJson: self fullJson) sessionShare isNil
 ]
 
 { #category : 'tests' }
@@ -63,6 +115,25 @@ TokenUsageReaderTest >> testReadsTheWeek [
 	usage := self readJson: self fullJson.
 	self assert: usage weekConsumed equals: 41.2.
 	self assert: usage weekResetAt equals: (DateAndTime fromUnixTime: 1765141200)
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testSessionShareIgnoresTheChangesAcrossSessions [
+
+	self assert: (self readJson: self fullJson history: {
+		 (self line: 10 week: 20 sessionResetAt: 1764590400).
+		 (self line: 90 week: 22 sessionResetAt: 1764608400) }) sessionShare isNil
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testSessionShareSkipsInvalidLines [
+
+	self
+		assert: (self readJson: self fullJson history: {
+			 (self line: 10 week: 20 sessionResetAt: 1764590400).
+			 'not json'.
+			 (self line: 60 week: 25 sessionResetAt: 1764590400) }) sessionShare
+		equals: 10
 ]
 
 { #category : 'tests' }

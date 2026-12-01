@@ -55,6 +55,15 @@ TokenProfileTest >> testConsumerAtUsesTheNight [
 ]
 
 { #category : 'tests' }
+TokenProfileTest >> testConsumerAtUsesTheSessionShare [
+
+	| profile |
+	profile := self profile.
+	profile sessionShare: 12.
+	self assert: (profile consumerAt: self now) sessionShare equals: 12
+]
+
+{ #category : 'tests' }
 TokenProfileTest >> testConsumerAtUsesTheWeekConsumption [
 
 	self assert: (self profile consumerAt: self now) weekConsumed equals: 70
@@ -88,6 +97,12 @@ TokenProfileTest >> testDefaultNightIsFrom22For10Hours [
 ]
 
 { #category : 'tests' }
+TokenProfileTest >> testDefaultSessionShareIsUnknown [
+
+	self assert: (TokenProfile named: 'p') sessionShare isNil
+]
+
+{ #category : 'tests' }
 TokenProfileTest >> testDefaultUsageFileIsTheClaudeCapture [
 
 	self assert: (TokenProfile named: 'p') usageFile equals: (FileLocator home / '.claude' / 'token-usage.json') fullName
@@ -104,6 +119,16 @@ TokenProfileTest >> testUpdateFromUsageKeepsTheMissingSession [
 ]
 
 { #category : 'tests' }
+TokenProfileTest >> testUpdateFromUsageKeepsTheTypedSessionShareWithoutEstimate [
+
+	| profile |
+	profile := self profile.
+	profile sessionShare: 8.
+	profile updateFromUsage: self usageWithWeekOnly.
+	self assert: profile sessionShare equals: 8
+]
+
+{ #category : 'tests' }
 TokenProfileTest >> testUpdateFromUsageSetsTheSession [
 
 	| profile usage |
@@ -113,6 +138,17 @@ TokenProfileTest >> testUpdateFromUsageSetsTheSession [
 	profile updateFromUsage: usage.
 	self assert: profile sessionConsumed equals: 23.5.
 	self assert: profile sessionResetAt equals: self now + 3 hours
+]
+
+{ #category : 'tests' }
+TokenProfileTest >> testUpdateFromUsageSetsTheSessionShare [
+
+	| profile usage |
+	profile := self profile.
+	usage := self usageWithWeekOnly.
+	usage sessionShare: 12.
+	profile updateFromUsage: usage.
+	self assert: profile sessionShare equals: 12
 ]
 
 { #category : 'tests' }

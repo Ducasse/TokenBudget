@@ -72,6 +72,16 @@ TokenConsumerPresenterTest >> testCheckingAutoFillSavesIt [
 	self assert: (TokenProfileStore loadFrom: file) selected autoFill
 ]
 
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testCheckingAutoFillShowsTheEstimatedSessionShare [
+
+	usage
+		week: 41.2 resetAt: nil;
+		sessionShare: 61 / 5.
+	presenter autoFillCheckBox state: true.
+	self assert: presenter sessionShareInput text equals: '12.2'
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testCheckingAutoFillTakesClaudeUsage [
 
@@ -88,6 +98,14 @@ TokenConsumerPresenterTest >> testCheckingAutoFillWithNoCaptureKeepsTheTypedValu
 	presenter autoFillCheckBox state: true.
 	self assert: presenter weekInput number equals: 70.
 	self assert: presenter usageLabel label equals: 'Nothing captured from Claude Code yet: the typed values are used.'
+]
+
+{ #category : 'tests - world menu' }
+TokenConsumerPresenterTest >> testIsInTheLibraryMenu [
+
+	| library |
+	library := (PragmaMenuBuilder pragmaKeyword: #worldMenu model: nil) menuSpec items detect: [ :each | each name = #Tools ].
+	self assert: (library subMenu items anySatisfy: [ :each | each label = 'Token budget' ])
 ]
 
 { #category : 'tests' }
@@ -134,6 +152,14 @@ TokenConsumerPresenterTest >> testRunReachesAHundredPercentAtTheReset [
 	self assert: ((self planColumn: 3) last closeTo: 100)
 ]
 
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunSavesTheTypedSessionShare [
+
+	presenter sessionShareInput text: '12'.
+	presenter run.
+	self assert: (TokenProfileStore loadFrom: file) selected sessionShare equals: 12
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testRunSavesTheTypedValues [
 
@@ -168,6 +194,14 @@ TokenConsumerPresenterTest >> testRunWithAnEmptySessionLeavesItUnknown [
 	self assert: store selected sessionConsumed isNil
 ]
 
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithAnEmptySessionShareLeavesItUnknown [
+
+	presenter sessionShareInput text: ''.
+	presenter run.
+	self assert: store selected sessionShare isNil
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testRunWithAutoFillAndNoCaptureKeepsTheTypedValues [
 
@@ -187,12 +221,50 @@ TokenConsumerPresenterTest >> testRunWithAutoFillTakesClaudeUsage [
 	self assert: presenter weekInput number equals: 41.2
 ]
 
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheLatestStart [
+
+	presenter sessionShareInput text: '5'.
+	presenter run.
+	self assert: presenter summaryLabel label lines last equals: 'Latest start with full sessions: Friday 2026-12-04 at 13:00.'
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheSessionsOfEachDay [
+
+	presenter sessionShareInput text: '5'.
+	presenter run.
+	self assert: (self planColumn: 4) equals: ((self planColumn: 2) collect: [ :burn | burn / 5 ])
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheWeekMinimums [
+
+	presenter sessionShareInput text: '5'.
+	presenter run.
+	self assert: (self planColumn: 5) equals: #( 50 50 50 59 73 87 100 )
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testRunWithoutAutoFillIgnoresClaudeUsage [
 
 	usage week: 41.2 resetAt: nil.
 	presenter run.
 	self assert: store selected weekConsumed equals: 50
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithoutSessionShareGivesNoMinimums [
+
+	presenter run.
+	self assert: ((self planColumn: 5) allSatisfy: [ :each | each isNil ])
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithoutSessionShareGivesNoSessions [
+
+	presenter run.
+	self assert: ((self planColumn: 4) allSatisfy: [ :each | each isNil ])
 ]
 
 { #category : 'tests' }

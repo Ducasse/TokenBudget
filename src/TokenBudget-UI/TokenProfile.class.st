@@ -1,5 +1,5 @@
 "
-I am one saved configuration of the token planner: the weekly reset (`weekResetDay`, `weekResetTime`), the night when no token is used (`nightStart`, `nightHours`), whether to fill the consumption from Claude Code (`autoFill`, `usageFile`) and the last consumption entered for the week and the session.
+I am one saved configuration of the token planner: the weekly reset (`weekResetDay`, `weekResetTime`), the night when no token is used (`nightStart`, `nightHours`), whether to fill the consumption from Claude Code (`autoFill`, `usageFile`), the last consumption entered for the week and the session, and the session share (`sessionShare`: the weekly percents that one full session burns, estimated by Claude Code captures or typed).
 `consumerAt:` turns me into a `TokenConsumer` for a given moment; `updateFromUsage:` takes what a `TokenUsageReader` read.
 
 ## Examples
@@ -31,7 +31,8 @@ Class {
 		'usageFile',
 		'weekConsumed',
 		'sessionConsumed',
-		'sessionResetAt'
+		'sessionResetAt',
+		'sessionShare'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -99,7 +100,8 @@ TokenProfile >> consumerAt: aDateAndTime [
 			sessionResetAt: sessionResetAt ].
 	consumer
 		weekResetsEvery: weekResetDay at: weekResetTime after: aDateAndTime;
-		inactiveFrom: nightStart for: nightHours hours.
+		inactiveFrom: nightStart for: nightHours hours;
+		sessionShare: sessionShare.
 	^ consumer
 ]
 
@@ -185,9 +187,22 @@ TokenProfile >> sessionResetAt [
 	^ sessionResetAt
 ]
 
+{ #category : 'accessing' }
+TokenProfile >> sessionShare [
+
+	^ sessionShare
+]
+
+{ #category : 'accessing' }
+TokenProfile >> sessionShare: aPercent [
+	"Set the weekly percents that one full session burns; nil when unknown."
+
+	sessionShare := aPercent
+]
+
 { #category : 'computing' }
 TokenProfile >> updateFromUsage: aTokenUsageReader [
-	"Take what Claude Code reported: the week consumption and reset, and the session. What it did not report stays as it is."
+	"Take what Claude Code reported: the week consumption and reset, the session, and the session share estimated from the history. What it did not report stays as it is."
 
 	| reset |
 	aTokenUsageReader weekConsumed ifNotNil: [ :percent | weekConsumed := percent ].
@@ -195,7 +210,8 @@ TokenProfile >> updateFromUsage: aTokenUsageReader [
 		reset := resetAt asLocal.
 		weekResetDay := reset dayOfWeekName asSymbol.
 		weekResetTime := String streamContents: [ :stream | reset asTime print24: true showSeconds: false on: stream ] ].
-	aTokenUsageReader sessionConsumed ifNotNil: [ :percent | self session: percent resetAt: aTokenUsageReader sessionResetAt ]
+	aTokenUsageReader sessionConsumed ifNotNil: [ :percent | self session: percent resetAt: aTokenUsageReader sessionResetAt ].
+	aTokenUsageReader sessionShare ifNotNil: [ :percent | sessionShare := percent ]
 ]
 
 { #category : 'accessing' }

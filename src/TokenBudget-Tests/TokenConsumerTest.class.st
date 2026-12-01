@@ -33,6 +33,15 @@ TokenConsumerTest >> now [
 	^ DateAndTime fromString: '2026-12-01T10:00:00+00:00'
 ]
 
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> sessionLimitedConsumer [
+	"One full session burns 5 weekly percents. Tuesday can burn 3 (60 percent of the current session, until 13:30) + 8.5 (8.5 hours after it) = 11.5, Wednesday 14 hours / 5 * 5 = 14 and Thursday 4."
+
+	^ self dayOnlyConsumer
+		  sessionShare: 5;
+		  yourself
+]
+
 { #category : 'running' }
 TokenConsumerTest >> sharesOf: aConsumer from: aString [
 
@@ -83,6 +92,58 @@ TokenConsumerTest >> testDefaultInactivePeriodIsTheNight [
 	consumer := TokenConsumer new.
 	self assert: consumer inactiveStart equals: (Time hour: 22 minute: 0 second: 0).
 	self assert: consumer inactiveLength equals: 10 hours
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testLargeSessionShareKeepsTheHourlySplit [
+
+	| consumer |
+	consumer := self dayOnlyConsumer.
+	consumer
+		week: 70;
+		sessionShare: 100.
+	self assert: (self sharesOf: consumer from: '2026-12-01T10:00:00+00:00') equals: #( 12 14 4 )
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testLatestStartFromAFractionalMomentIsOnAWholeSecond [
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 80;
+			 latestStartFrom: self now + 500 milliSeconds)
+		equals: (DateAndTime fromString: '2026-12-01T20:00:00+00:00')
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testLatestStartIsTheLastMomentFullSessionsBurnEverything [
+	"20 percents left: from Tuesday 20:00, the sessions still burn 2 that evening, 14 on Wednesday and 4 on Thursday."
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 80;
+			 latestStartFrom: self now)
+		equals: (DateAndTime fromString: '2026-12-01T20:00:00+00:00')
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testLatestStartWhenTooLateIsNil [
+
+	self assert: (self sessionLimitedConsumer
+		 week: 70;
+		 latestStartFrom: self now) isNil
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testLatestStartWithoutSessionShareIsNil [
+
+	self assert: (self dayOnlyConsumer latestStartFrom: self now) isNil
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testNothingLostWithoutSessionShare [
+
+	self assert: (self dayOnlyConsumer weekLostFrom: self now) equals: 0
 ]
 
 { #category : 'tests' }
@@ -151,10 +212,79 @@ TokenConsumerTest >> testPlanWithoutActiveTimeGivesZeroEveryDay [
 	self assert: (self sharesOf: consumer from: '2026-12-01T23:00:00+00:00') equals: #( 0 0 )
 ]
 
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSessionLimitCapsEveryDay [
+
+	self
+		assert: (self
+			 sharesOf: (self sessionLimitedConsumer
+				  week: 70;
+				  yourself)
+			 from: '2026-12-01T10:00:00+00:00')
+		equals: {
+			(23 / 2).
+			14.
+			4 }
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSessionLimitMovesTheExcessToTheOtherDays [
+	"29 percents left: Tuesday would get 11.6 but its sessions burn only 11.5; the 17.5 left are split 14 to 4 between Wednesday and Thursday."
+
+	self
+		assert: (self
+			 sharesOf: (self sessionLimitedConsumer
+				  week: 71;
+				  yourself)
+			 from: '2026-12-01T10:00:00+00:00')
+		equals: {
+			(23 / 2).
+			(245 / 18).
+			(35 / 9) }
+]
+
 { #category : 'tests' }
 TokenConsumerTest >> testSessionRemaining [
 
 	self assert: self consumer sessionRemaining equals: 60
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSessionsToBurnIsTheBurnInFullSessions [
+
+	self assert: (self sessionLimitedConsumer sessionsToBurn: 14) equals: 14 / 5
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSessionsToBurnWithoutSessionShareIsNil [
+
+	self assert: (self dayOnlyConsumer sessionsToBurn: 14) isNil
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSummaryAtGivesTheLatestStart [
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 80;
+			 summaryStringAt: self now) lines last
+		equals: 'Latest start with full sessions: Tuesday 2026-12-01 at 20:00.'
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSummaryAtReportsTheLostPercents [
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 70;
+			 summaryStringAt: self now) lines last
+		equals: 'Lost at the reset: 0.5%, more than the sessions left can burn.'
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testSummaryAtWithoutSessionShareIsTheSummary [
+
+	self assert: (self dayOnlyConsumer summaryStringAt: self now) equals: self dayOnlyConsumer summaryString
 ]
 
 { #category : 'tests' }
@@ -175,6 +305,43 @@ TokenConsumerTest >> testSummaryPrintsAWholeFloatPercentWithoutDecimals [
 			 week: 50.0;
 			 summaryString) lines last
 		equals: 'Week: 50% left, resets on Thursday 2026-12-03 at 12:00.'
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testWeekLostWhenTheSessionsCannotBurnEverything [
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 70;
+			 weekLostFrom: self now)
+		equals: 1 / 2
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testWeekMinimumsAreWhatTheNextDaysCannotBurn [
+
+	self
+		assert: ((self sessionLimitedConsumer
+			  week: 80;
+			  weekMinimumsFrom: self now) collect: [ :each | each value ] as: Array)
+		equals: #( 82 96 100 )
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testWeekMinimumsNeverGoBelowTheConsumption [
+
+	self
+		assert: ((self dayOnlyConsumer
+			  week: 70;
+			  sessionShare: 100;
+			  weekMinimumsFrom: self now) collect: [ :each | each value ] as: Array)
+		equals: #( 70 70 100 )
+]
+
+{ #category : 'tests - session limit' }
+TokenConsumerTest >> testWeekMinimumsWithoutSessionShareAreUnknown [
+
+	self assert: ((self dayOnlyConsumer weekMinimumsFrom: self now) allSatisfy: [ :each | each value isNil ])
 ]
 
 { #category : 'tests' }
