@@ -33,6 +33,16 @@ TokenConsumerTest >> now [
 	^ DateAndTime fromString: '2026-12-01T10:00:00+00:00'
 ]
 
+{ #category : 'tests - pace' }
+TokenConsumerTest >> pacedConsumer [
+	"The week started on Thursday 2026-11-26 at 12:00: by Tuesday 10:00, 68 active hours passed and 68 percents were used, 1 per hour. A full session burns 10 percents of the week, 2 per hour."
+
+	^ self dayOnlyConsumer
+		  week: 68;
+		  sessionShare: 10;
+		  yourself
+]
+
 { #category : 'tests - session limit' }
 TokenConsumerTest >> sessionLimitedConsumer [
 	"One full session burns 5 weekly percents. Tuesday can burn 3 (60 percent of the current session, until 13:30) + 8.5 (8.5 hours after it) = 11.5, Wednesday 14 hours / 5 * 5 = 14 and Thursday 4."
@@ -144,6 +154,18 @@ TokenConsumerTest >> testLatestStartWithoutSessionShareIsNil [
 TokenConsumerTest >> testNothingLostWithoutSessionShare [
 
 	self assert: (self dayOnlyConsumer weekLostFrom: self now) equals: 0
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testPaceIsTheWeekUsedPerActiveHourSinceTheWeekStart [
+
+	self assert: (self pacedConsumer paceAt: self now) equals: 1
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testPaceWithoutActiveTimeIsNil [
+
+	self assert: (self pacedConsumer paceAt: (DateAndTime fromString: '2026-11-26T12:00:00+00:00')) isNil
 ]
 
 { #category : 'tests' }
@@ -261,13 +283,36 @@ TokenConsumerTest >> testSessionsToBurnWithoutSessionShareIsNil [
 	self assert: (self dayOnlyConsumer sessionsToBurn: 14) isNil
 ]
 
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testStuckAtPaceIsWhenFullSessionsCanNoLongerCatchUp [
+	"On Thursday at 10:00, the pace reaches 96 and the 2 hours left burn 4 more with full sessions: 100. After, it is too late."
+
+	self assert: (self pacedConsumer stuckAtPaceFrom: self now) equals: (DateAndTime fromString: '2026-12-03T10:00:00+00:00')
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testStuckAtPaceWhenThePaceBurnsEverythingIsNil [
+
+	self assert: (self pacedConsumer
+		 week: 85;
+		 stuckAtPaceFrom: self now) isNil
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testStuckAtPaceWithoutSessionShareIsNil [
+
+	self assert: ((self pacedConsumer
+		  sessionShare: nil;
+		  yourself) stuckAtPaceFrom: self now) isNil
+]
+
 { #category : 'tests - session limit' }
 TokenConsumerTest >> testSummaryAtGivesTheLatestStart [
 
 	self
 		assert: (self sessionLimitedConsumer
 			 week: 80;
-			 summaryStringAt: self now) lines last
+			 summaryStringAt: self now) lines third
 		equals: 'Latest start with full sessions: Tuesday 2026-12-01 at 20:00.'
 ]
 
@@ -277,8 +322,26 @@ TokenConsumerTest >> testSummaryAtReportsTheLostPercents [
 	self
 		assert: (self sessionLimitedConsumer
 			 week: 70;
-			 summaryStringAt: self now) lines last
+			 summaryStringAt: self now) lines third
 		equals: 'Lost at the reset: 0.5%, more than the sessions left can burn.'
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testSummaryAtTellsWhenThePaceBurnsEverything [
+
+	self
+		assert: (self pacedConsumer
+			 week: 85;
+			 summaryStringAt: self now) lines last
+		equals: 'At your pace (1.3% per active hour), the week is fully burnt before the reset.'
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testSummaryAtTellsWhenThePaceGetsStuck [
+
+	self
+		assert: (self pacedConsumer summaryStringAt: self now) lines last
+		equals: 'At your pace (1% per active hour), you can no longer burn everything from Thursday 2026-12-03 at 10:00.'
 ]
 
 { #category : 'tests - session limit' }
@@ -305,6 +368,22 @@ TokenConsumerTest >> testSummaryPrintsAWholeFloatPercentWithoutDecimals [
 			 week: 50.0;
 			 summaryString) lines last
 		equals: 'Week: 50% left, resets on Thursday 2026-12-03 at 12:00.'
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testWeekAtPaceGivesTheConsumptionAtTheEndOfEachDay [
+
+	self assert: ((self pacedConsumer weekAtPaceFrom: self now) collect: [ :each | each value ] as: Array) equals: #( 80 94 98 )
+]
+
+{ #category : 'tests - pace' }
+TokenConsumerTest >> testWeekAtPaceNeverGoesOverAHundred [
+
+	self
+		assert: ((self pacedConsumer
+			  week: 95;
+			  weekAtPaceFrom: self now) collect: [ :each | each value ] as: Array) last
+		equals: 100
 ]
 
 { #category : 'tests - session limit' }

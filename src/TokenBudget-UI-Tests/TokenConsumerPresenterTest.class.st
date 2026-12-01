@@ -100,6 +100,12 @@ TokenConsumerPresenterTest >> testCheckingAutoFillWithNoCaptureKeepsTheTypedValu
 	self assert: presenter usageLabel label equals: 'Nothing captured from Claude Code yet: the typed values are used.'
 ]
 
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testDayColumnFitsTheLongestDay [
+
+	self assert: presenter planTable columns first width > (StandardFonts defaultFont widthOfString: 'Wednesday 2026-12-30')
+]
+
 { #category : 'tests - world menu' }
 TokenConsumerPresenterTest >> testIsInTheLibraryMenu [
 
@@ -123,6 +129,14 @@ TokenConsumerPresenterTest >> testRenameSelectedProfile [
 	presenter renameSelectedProfile: 'home'.
 	self assert: presenter profileList items asArray equals: #( 'home' ).
 	self assert: presenter profileList selectedItem equals: 'home'
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunGivesTheWeekAtPaceOfEachDay [
+
+	presenter weekInput number: 3.
+	presenter run.
+	self assert: (self planColumn: 6) equals: #( 15 29 43 57 71 85 98 )
 ]
 
 { #category : 'tests' }
@@ -183,7 +197,7 @@ TokenConsumerPresenterTest >> testRunShowsOneRowPerDayUntilTheReset [
 TokenConsumerPresenterTest >> testRunSummarizesTheWeek [
 
 	presenter run.
-	self assert: presenter summaryLabel label equals: 'Week: 50% left, resets on Monday 2026-12-07 at 21:00.'
+	self assert: presenter summaryText text asString equals: 'Week: 50% left, resets on Monday 2026-12-07 at 21:00.'
 ]
 
 { #category : 'tests' }
@@ -226,7 +240,9 @@ TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheLatestStart [
 
 	presenter sessionShareInput text: '5'.
 	presenter run.
-	self assert: presenter summaryLabel label lines last equals: 'Latest start with full sessions: Friday 2026-12-04 at 13:00.'
+	self
+		assert: presenter summaryText text asString lines second
+		equals: 'Latest start with full sessions: Friday 2026-12-04 at 13:00.'
 ]
 
 { #category : 'tests - session share' }

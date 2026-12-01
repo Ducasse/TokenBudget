@@ -1,5 +1,5 @@
 "
-I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button and the plan as a table: day, percents to burn, full sessions that burn them, weekly percents reached, and weekly percents to reach at least (below them, the following days cannot burn what is left). When the session share is known, the summary gives the latest start with full sessions, or what will be lost.
+I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button and the plan as a table: day, percents to burn, full sessions that burn them, and three weekly percents at the end of the day to compare: reached by following the plan (Planned), reached at the pace of the week so far (At pace), and to reach at least (At least: below it, the following days cannot burn what is left). When the session share is known, the summary gives the latest start with full sessions (or what will be lost) and the moment from which the pace so far gets stuck.
 Run (`run`) takes the fields, and when enabled what Claude Code reported (through a `TokenUsageReader`), into the selected profile, saves the store, and shows the plan of its `TokenConsumer`.
 
 ## Examples
@@ -96,12 +96,12 @@ Class {
 		'usageFileInput',
 		'usageLabel',
 		'runButton',
-		'summaryLabel',
 		'planTable',
 		'file',
 		'clock',
 		'usageReader',
-		'sessionShareInput'
+		'sessionShareInput',
+		'summaryText'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -253,7 +253,8 @@ TokenConsumerPresenter >> defaultLayout [
 				   add: 'Night from';
 				   add: (SpBoxLayout newLeftToRight
 					    spacing: 5;
-					    add: nightStartInput;
+					    add: nightStartInput width: (StandardFonts defaultFont widthOfString: '00:00') + 30;
+					    add: 'for' expand: false;
 					    add: nightHoursInput;
 					    add: 'hours' expand: false;
 					    yourself);
@@ -278,7 +279,7 @@ TokenConsumerPresenter >> defaultLayout [
 		  height: 195;
 		  add: usageLabel expand: false;
 		  add: runButton expand: false;
-		  add: summaryLabel expand: false;
+		  add: summaryText height: StandardFonts defaultFont height * 4 + 24;
 		  add: planTable;
 		  yourself
 ]
@@ -305,14 +306,20 @@ TokenConsumerPresenter >> initializePlanPresenters [
 		             label: 'Run';
 		             action: [ self run ];
 		             yourself.
-	summaryLabel := self newLabel.
+	summaryText := self newText
+		               beNotEditable;
+		               beWrapWord;
+		               yourself.
 	planTable := self newEasyColumnView.
 	planTable
-		addColumn: (SpStringTableColumn title: 'Day' evaluated: [ :row | self dayString: row first ]);
+		addColumn: ((SpStringTableColumn title: 'Day' evaluated: [ :row | self dayString: row first ])
+			 width: (StandardFonts defaultFont widthOfString: 'Wednesday 2026-12-30') + 30;
+			 yourself);
 		addColumn: (SpStringTableColumn title: 'Burn %' evaluated: [ :row | row second printShowingDecimalPlaces: 1 ]);
 		addColumn: (SpStringTableColumn title: 'Sessions' evaluated: [ :row | self optionalString: row fourth ]);
-		addColumn: (SpStringTableColumn title: 'Week at %' evaluated: [ :row | row third printShowingDecimalPlaces: 1 ]);
-		addColumn: (SpStringTableColumn title: 'Week at least %' evaluated: [ :row | self optionalString: row fifth ])
+		addColumn: (SpStringTableColumn title: 'Planned %' evaluated: [ :row | row third printShowingDecimalPlaces: 1 ]);
+		addColumn: (SpStringTableColumn title: 'At pace %' evaluated: [ :row | self optionalString: row sixth ]);
+		addColumn: (SpStringTableColumn title: 'At least %' evaluated: [ :row | self optionalString: row fifth ])
 ]
 
 { #category : 'initialization' }
@@ -380,7 +387,7 @@ TokenConsumerPresenter >> initializeWindow: aWindowPresenter [
 	super initializeWindow: aWindowPresenter.
 	aWindowPresenter
 		title: 'Token budget';
-		initialExtent: 560 @ 620
+		initialExtent: 660 @ 680
 ]
 
 { #category : 'accessing' }
@@ -503,18 +510,24 @@ TokenConsumerPresenter >> resetTimeInput [
 
 { #category : 'private' }
 TokenConsumerPresenter >> rowsOf: aTokenConsumer from: aDateAndTime [
-	"Answer one row per day: its date, the percents to burn that day, the weekly percents reached at its end, the full sessions that burn them (nil when the session share is unknown) and the weekly percents to reach at least by its end."
+	"Answer one row per day: its date, the percents to burn that day, the weekly percents reached at its end, the full sessions that burn them, the weekly percents to reach at least by its end and the weekly percents reached at the pace of the week so far (the last three nil when unknown)."
 
-	| reached |
+	| plan minimums atPace reached |
+	plan := aTokenConsumer planFrom: aDateAndTime.
+	minimums := aTokenConsumer weekMinimumsFrom: aDateAndTime.
+	atPace := aTokenConsumer weekAtPaceFrom: aDateAndTime.
 	reached := aTokenConsumer weekConsumed.
-	^ (aTokenConsumer planFrom: aDateAndTime) with: (aTokenConsumer weekMinimumsFrom: aDateAndTime) collect: [ :each :minimum |
-		  reached := reached + each value.
+	^ (1 to: plan size) collect: [ :index |
+		  | day |
+		  day := plan at: index.
+		  reached := reached + day value.
 		  {
-			  each key.
-			  each value.
+			  day key.
+			  day value.
 			  reached.
-			  (aTokenConsumer sessionsToBurn: each value).
-			  minimum value } ]
+			  (aTokenConsumer sessionsToBurn: day value).
+			  (minimums at: index) value.
+			  (atPace at: index) value } ]
 ]
 
 { #category : 'actions' }
@@ -528,7 +541,7 @@ TokenConsumerPresenter >> run [
 	profile autoFill ifTrue: [ self autoFill: profile ].
 	self save.
 	consumer := profile consumerAt: now.
-	summaryLabel label: (consumer summaryStringAt: now).
+	summaryText text: (consumer summaryStringAt: now).
 	planTable items: (self rowsOf: consumer from: now) asArray
 ]
 
@@ -604,9 +617,9 @@ TokenConsumerPresenter >> storeFieldsIn: aProfile at: aDateAndTime [
 ]
 
 { #category : 'accessing' }
-TokenConsumerPresenter >> summaryLabel [
+TokenConsumerPresenter >> summaryText [
 
-	^ summaryLabel
+	^ summaryText
 ]
 
 { #category : 'private' }

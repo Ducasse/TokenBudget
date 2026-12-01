@@ -3,6 +3,7 @@ I plan the use of a weekly token limit, such as the weekly limit of an AI assist
 I know how much of the current session (`sessionConsumed`) and of the week (`weekConsumed`) is used, in percents, and when each one resets (`sessionResetAt`, `weekResetAt`).
 `planFrom:` spreads the weekly percents left over the days until the weekly reset, counting only the hours outside a daily inactive period (by default the night, from 22:00 to 8:00); `planStringAt:` gives that plan as text, after the state of the session and of the week.
 When I know the session share (`sessionShare:`, the weekly percents that one full five-hour session burns), no day gets more than its sessions can burn; `latestStartFrom:` gives the last moment from which full sessions still burn the whole week, and `weekMinimumsFrom:` the weekly percents to reach at least by the end of each day, below which the following days cannot burn what is left.
+I also measure the pace of the week so far (`paceAt:`, weekly percents per active hour since the week started, a week before the reset): `weekAtPaceFrom:` gives where it leads at the end of each day, and `stuckAtPaceFrom:` the last moment from which, after going on at that pace, full sessions still burn the whole week.
 
 ## Examples
 
@@ -15,7 +16,8 @@ TokenConsumer examplePlanNow
 - Everything is in percents, as the usage screen of the assistant shows them. Session and week percents measure two different limits: I never add them, and only relate them through the session share, which turns session time into weekly percents.
 - Each day gets a share of the weekly percents left proportional to its active hours before the weekly reset, so today and the reset day, which are partial, get less than the full days in between, and the night gets nothing. `inactiveFrom:for:` changes the inactive period and `alwaysActive` removes it.
 - With a session share, a day holds its active hours / 5 sessions, as for steady work, and until the session reset the current session only gives what it has left. What a day cannot burn goes to the other days in proportion to their active hours; what none can take is lost (`weekLostFrom:`).
-- `latestStartFrom:` bisects to the second instead of solving an equation: the capacity left shrinks with time, but by steps that depend on the night and on the current session.
+- The pace counts only active hours, like the plan, so that a night or a day off before does not make it look slower than the work itself.
+- `latestStartFrom:` and `stuckAtPaceFrom:` bisect to the second (`lastMomentFrom:satisfying:`) instead of solving an equation: the capacity left shrinks with time, but by steps that depend on the night and on the current session.
 - The queries take the current moment as an argument (`planFrom:`, `planStringAt:`) instead of reading the clock, so the answers are reproducible.
 - Unlike `TokenBudgetPlanner`, I need no burn rate: I tell how much to burn each day, not when to start.
 
@@ -132,6 +134,13 @@ TokenConsumer >> activeSecondsFrom: aStart to: anEnd [
 	^ (anEnd - aStart) asSeconds - inactive
 ]
 
+{ #category : 'private' }
+TokenConsumer >> activeSecondsFrom: aStart until: anEnd [
+	"Answer the seconds between aStart and anEnd, on any days, outside the inactive periods."
+
+	^ (self slicesFrom: aStart to: anEnd) inject: 0 into: [ :sum :slice | sum + (self activeSecondsFrom: slice key to: slice value) ]
+]
+
 { #category : 'configuring' }
 TokenConsumer >> alwaysActive [
 	"Remove the daily inactive period: every hour until the weekly reset counts."
@@ -215,25 +224,42 @@ TokenConsumer >> initialize [
 	self inactiveFrom: '22:00' for: 10 hours
 ]
 
-{ #category : 'computing' }
-TokenConsumer >> latestStartFrom: aDateAndTime [
-	"Answer the last moment, from aDateAndTime on and to the second, from which burning full sessions during every active hour still uses the whole week before the reset. Answer nil when the session share is unknown or when it is already too late."
+{ #category : 'private' }
+TokenConsumer >> lastMomentFrom: aDateAndTime satisfying: aBlock [
+	"Answer the last moment, to the second, from aDateAndTime until the weekly reset for which aBlock holds, aBlock holding up to some moment and no longer after; aDateAndTime when it does not hold on the next whole second."
 
 	| start low high |
-	sessionShare ifNil: [ ^ nil ].
-	(self capacityFrom: aDateAndTime) < self weekRemaining ifTrue: [ ^ nil ].
-	(self capacityFrom: weekResetAt) >= self weekRemaining ifTrue: [ ^ weekResetAt ].
 	start := self class wholeSecondFrom: aDateAndTime.
-	(self capacityFrom: start) < self weekRemaining ifTrue: [ ^ aDateAndTime ].
+	(aBlock value: start) ifFalse: [ ^ aDateAndTime ].
 	low := 0.
 	high := (weekResetAt - start) asSeconds + 1.
 	[ high - low > 1 ] whileTrue: [
 		| middle |
 		middle := low + high // 2.
-		(self capacityFrom: start + middle seconds) >= self weekRemaining
+		(aBlock value: start + middle seconds)
 			ifTrue: [ low := middle ]
 			ifFalse: [ high := middle ] ].
 	^ start + low seconds
+]
+
+{ #category : 'computing' }
+TokenConsumer >> latestStartFrom: aDateAndTime [
+	"Answer the last moment, from aDateAndTime on and to the second, from which burning full sessions during every active hour still uses the whole week before the reset. Answer nil when the session share is unknown or when it is already too late."
+
+	sessionShare ifNil: [ ^ nil ].
+	(self capacityFrom: aDateAndTime) < self weekRemaining ifTrue: [ ^ nil ].
+	(self capacityFrom: weekResetAt) >= self weekRemaining ifTrue: [ ^ weekResetAt ].
+	^ self lastMomentFrom: aDateAndTime satisfying: [ :moment | (self capacityFrom: moment) >= self weekRemaining ]
+]
+
+{ #category : 'computing' }
+TokenConsumer >> paceAt: aDateAndTime [
+	"Answer the weekly percents used per active hour since the start of the week (a week before the reset) until aDateAndTime, or nil when no active hour has passed."
+
+	| elapsed |
+	elapsed := self activeSecondsFrom: weekResetAt - 7 days until: aDateAndTime.
+	elapsed > 0 ifFalse: [ ^ nil ].
+	^ weekConsumed * 3600 / elapsed
 ]
 
 { #category : 'computing' }
@@ -270,6 +296,21 @@ TokenConsumer >> printDayOf: aDateOrDateAndTime on: aStream [
 ]
 
 { #category : 'private' }
+TokenConsumer >> printLatestStartAt: aDateAndTime on: aStream [
+
+	| lost |
+	lost := self weekLostFrom: aDateAndTime.
+	aStream cr.
+	lost > 0 ifTrue: [
+		aStream nextPutAll: 'Lost at the reset: '.
+		self printPercent: lost on: aStream.
+		^ aStream nextPutAll: '%, more than the sessions left can burn.' ].
+	aStream nextPutAll: 'Latest start with full sessions: '.
+	self printMomentOf: (self latestStartFrom: aDateAndTime) on: aStream.
+	aStream nextPut: $.
+]
+
+{ #category : 'private' }
 TokenConsumer >> printMomentOf: aDateAndTime on: aStream [
 
 	self printDayOf: aDateAndTime on: aStream.
@@ -287,6 +328,24 @@ TokenConsumer >> printOn: aStream [
 		nextPutAll: '%, week ';
 		print: weekConsumed;
 		nextPutAll: '%)'
+]
+
+{ #category : 'private' }
+TokenConsumer >> printPaceAt: aDateAndTime on: aStream [
+
+	| pace |
+	pace := (self paceAt: aDateAndTime) ifNil: [ ^ self ].
+	aStream
+		cr;
+		nextPutAll: 'At your pace ('.
+	self printPercent: pace on: aStream.
+	aStream nextPutAll: '% per active hour), '.
+	(self stuckAtPaceFrom: aDateAndTime)
+		ifNil: [ aStream nextPutAll: 'the week is fully burnt before the reset.' ]
+		ifNotNil: [ :moment |
+			aStream nextPutAll: 'you can no longer burn everything from '.
+			self printMomentOf: moment on: aStream.
+			aStream nextPut: $. ]
 ]
 
 { #category : 'private' }
@@ -408,12 +467,19 @@ TokenConsumer >> sessionsToBurn: aPercent [
 TokenConsumer >> slicesFrom: aDateAndTime [
 	"Answer the parts of the days from aDateAndTime until the weekly reset, as start -> end associations."
 
+	^ self slicesFrom: aDateAndTime to: weekResetAt
+]
+
+{ #category : 'private' }
+TokenConsumer >> slicesFrom: aStart to: anEnd [
+	"Answer the parts of the days between aStart and anEnd, as start -> end associations."
+
 	| slices start |
 	slices := OrderedCollection new.
-	start := aDateAndTime.
-	[ start < weekResetAt ] whileTrue: [
+	start := aStart.
+	[ start < anEnd ] whileTrue: [
 		| end |
-		end := (self class midnightAfter: start) min: weekResetAt.
+		end := (self class midnightAfter: start) min: anEnd.
 		slices add: start -> end.
 		start := end ].
 	^ slices
@@ -440,6 +506,18 @@ TokenConsumer >> spread: aTotal weights: someWeights capacities: someCapacities 
 			  ifFalse: [ self cappedBurnOf: index weights: someWeights capacities: someCapacities ] ]
 ]
 
+{ #category : 'computing' }
+TokenConsumer >> stuckAtPaceFrom: aDateAndTime [
+	"Answer the last moment, to the second, from which, after going on at the pace of the week so far, full sessions during every active hour still burn the whole week before the reset. Answer nil when the session share or the pace is unknown, or when the pace burns the whole week anyway."
+
+	| pace burnsEverything |
+	sessionShare ifNil: [ ^ nil ].
+	pace := (self paceAt: aDateAndTime) ifNil: [ ^ nil ].
+	burnsEverything := [ :moment | (self weekAtPace: pace from: aDateAndTime to: moment) + (self capacityFrom: moment) >= 100 ].
+	(burnsEverything value: weekResetAt) ifTrue: [ ^ nil ].
+	^ self lastMomentFrom: aDateAndTime satisfying: burnsEverything
+]
+
 { #category : 'printing' }
 TokenConsumer >> summaryString [
 	"Answer the state of the session, when known, and of the week, without the daily plan."
@@ -453,32 +531,36 @@ TokenConsumer >> summaryString [
 
 { #category : 'printing' }
 TokenConsumer >> summaryStringAt: aDateAndTime [
-	"Answer the state of the session and of the week, then, when the session share is known, the last moment to start burning full sessions, or what will be lost when it is too late."
+	"Answer the state of the session and of the week, then, when the session share is known, the last moment to start burning full sessions (or what will be lost when it is too late) and when the pace of the week so far gets stuck."
 
-	| lost |
 	sessionShare ifNil: [ ^ self summaryString ].
 	^ String streamContents: [ :stream |
 		  stream nextPutAll: self summaryString.
-		  lost := self weekLostFrom: aDateAndTime.
-		  lost > 0
-			  ifTrue: [
-				  stream
-					  cr;
-					  nextPutAll: 'Lost at the reset: '.
-				  self printPercent: lost on: stream.
-				  stream nextPutAll: '%, more than the sessions left can burn.' ]
-			  ifFalse: [
-				  stream
-					  cr;
-					  nextPutAll: 'Latest start with full sessions: '.
-				  self printMomentOf: (self latestStartFrom: aDateAndTime) on: stream.
-				  stream nextPut: $. ] ]
+		  self printLatestStartAt: aDateAndTime on: stream.
+		  self printPaceAt: aDateAndTime on: stream ]
 ]
 
 { #category : 'accessing' }
 TokenConsumer >> week: aPercent [
 
 	weekConsumed := aPercent
+]
+
+{ #category : 'private' }
+TokenConsumer >> weekAtPace: aPace from: aStart to: anEnd [
+	"Answer the weekly percents used at anEnd when going on from aStart at aPace, percents per active hour."
+
+	^ weekConsumed + (aPace * (self activeSecondsFrom: aStart until: anEnd) / 3600) min: 100
+]
+
+{ #category : 'computing' }
+TokenConsumer >> weekAtPaceFrom: aDateAndTime [
+	"Answer, for each day from aDateAndTime until the weekly reset, the association of its date with the weekly percents used by its end when going on at the pace of the week so far; nil when the pace is unknown."
+
+	| pace |
+	pace := self paceAt: aDateAndTime.
+	^ (self slicesFrom: aDateAndTime) collect: [ :slice |
+		  (self dateOf: slice key) -> (pace ifNotNil: [ self weekAtPace: pace from: aDateAndTime to: slice value ]) ]
 ]
 
 { #category : 'accessing' }
