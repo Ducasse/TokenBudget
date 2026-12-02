@@ -9,7 +9,7 @@ TokenConsumerPresenter exampleRun
 
 ## Design Rationale
 
-- I always hold at least one profile, so that the tool always has one to show: a new store starts with `Default`, and removing the last profile is an error.
+- I always hold at least one profile, so that the tool always has one to show: a new store starts with the presets `TokenProfile class>>sundayWeeklyReset` (selected) and `TokenProfile class>>mondayWeeklyReset`, and removing the last profile is an error.
 - Names are unique and identify the selected profile, which keeps the saved file simple.
 
 ## Usage
@@ -70,8 +70,8 @@ TokenProfileStore >> ensureNewName: aString [
 TokenProfileStore >> initialize [
 
 	super initialize.
-	profiles := OrderedCollection with: (TokenProfile named: 'Default').
-	selectedName := 'Default'
+	profiles := OrderedCollection with: TokenProfile sundayWeeklyReset with: TokenProfile mondayWeeklyReset.
+	selectedName := profiles first name
 ]
 
 { #category : 'accessing' }

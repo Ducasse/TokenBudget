@@ -13,7 +13,7 @@ TokenConsumerPresenter exampleRun
 
 - Pharo cannot read the status line input of Claude Code, so a capture file bridges both; I only read it.
 - Each part can be missing (no subscription, no request yet in the session, window already reset): I leave it nil instead of failing, and `isAvailable` tells whether anything was read. A missing or invalid file gives an empty reader.
-- The session share is the sum of what the week counter moved over the sum of what the session counter moved, within each session window (same session and week resets), so that a reset never counts as a move. Below 20 session percents seen (`minimumSessionMoved`), the rounding of the counters makes it too rough: it stays nil.
+- The session share is the sum of what the week counter moved over the sum of what the session counter moved, within each session window (same session and week resets), so that a reset never counts as a move. Below 20 session percents seen (`minimumSessionMoved`), the rounding of the counters makes it rough: I still give it, so that hours of work can be shown from the first sessions of a week, and `isSessionShareRough` tells it. When either counter did not move, I give none.
 - My entry point is `fromFile:`, not `readFrom:`, which `Object class` already defines to evaluate Smalltalk source.
 
 ## Usage
@@ -29,7 +29,8 @@ Class {
 		'sessionConsumed',
 		'sessionResetAt',
 		'capturedAt',
-		'sessionShare'
+		'sessionShare',
+		'sessionShareIsRough'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -53,7 +54,7 @@ TokenUsageReader class >> historyFileOf: aFileReference [
 
 { #category : 'defaults' }
 TokenUsageReader class >> minimumSessionMoved [
-	"Answer how many session percents must have been seen used before the session share is estimated: below, rounding of the counters makes it too rough."
+	"Answer how many session percents must have been seen used for the session share to be precise: below, the rounding of the counters makes it rough."
 
 	^ 20
 ]
@@ -68,6 +69,25 @@ TokenUsageReader >> capturedAt [
 TokenUsageReader >> dateAndTimeFrom: epochSeconds [
 
 	^ DateAndTime fromUnixTime: epochSeconds truncated
+]
+
+{ #category : 'private' }
+TokenUsageReader >> estimateSessionShareFrom: someCaptures [
+	"Estimate the weekly percents that one full session burns, from how much the week and the session counters moved together within each session window of someCaptures. The estimate is rough when the session counters moved less than minimumSessionMoved; there is none when either counter did not move."
+
+	| windows sessionMoved weekMoved |
+	windows := (someCaptures select: [ :each | each isComplete ]) groupedBy: [ :each |
+		           {
+			           (each sessionResetAt asUnixTime // 60).
+			           (each weekResetAt asUnixTime // 60) } ].
+	sessionMoved := 0.
+	weekMoved := 0.
+	windows do: [ :captures |
+		sessionMoved := sessionMoved + (captures last sessionConsumed - captures first sessionConsumed).
+		weekMoved := weekMoved + (captures last weekConsumed - captures first weekConsumed) ].
+	(sessionMoved > 0 and: [ weekMoved > 0 ]) ifFalse: [ ^ self ].
+	sessionShare := weekMoved * 100 / sessionMoved.
+	sessionShareIsRough := sessionMoved < self class minimumSessionMoved
 ]
 
 { #category : 'testing' }
@@ -86,6 +106,13 @@ TokenUsageReader >> isComplete [
 		  weekResetAt.
 		  sessionConsumed.
 		  sessionResetAt } allSatisfy: [ :each | each isNotNil ]
+]
+
+{ #category : 'testing' }
+TokenUsageReader >> isSessionShareRough [
+	"Answer whether the session share was estimated from too few session percents to be precise."
+
+	^ sessionShareIsRough ifNil: [ false ]
 ]
 
 { #category : 'private' }
@@ -125,10 +152,18 @@ TokenUsageReader >> readHistory: aFileReference [
 	| captures |
 	aFileReference exists ifFalse: [ ^ self ].
 	captures := aFileReference contents lines collect: [ :line | self jsonIn: line ] thenSelect: [ :json | json isNotNil ].
-	sessionShare := self sessionShareFrom: (captures collect: [ :json |
-		                 self class new
-			                 readCapture: json;
-			                 yourself ])
+	self estimateSessionShareFrom: (captures collect: [ :json |
+		 self class new
+			 readCapture: json;
+			 yourself ])
+]
+
+{ #category : 'accessing' }
+TokenUsageReader >> roughSessionShare: aPercent [
+	"Set a session share estimated from too few session percents to be precise."
+
+	sessionShare := aPercent.
+	sessionShareIsRough := true
 ]
 
 { #category : 'accessing' }
@@ -159,25 +194,8 @@ TokenUsageReader >> sessionShare [
 { #category : 'accessing' }
 TokenUsageReader >> sessionShare: aPercent [
 
-	sessionShare := aPercent
-]
-
-{ #category : 'private' }
-TokenUsageReader >> sessionShareFrom: someCaptures [
-	"Answer the weekly percents that one full session burns, from how much the week and the session counters moved together within each session window of someCaptures, or nil when the session counters did not move enough."
-
-	| windows sessionMoved weekMoved |
-	windows := (someCaptures select: [ :each | each isComplete ]) groupedBy: [ :each |
-		           {
-			           (each sessionResetAt asUnixTime // 60).
-			           (each weekResetAt asUnixTime // 60) } ].
-	sessionMoved := 0.
-	weekMoved := 0.
-	windows do: [ :captures |
-		sessionMoved := sessionMoved + (captures last sessionConsumed - captures first sessionConsumed).
-		weekMoved := weekMoved + (captures last weekConsumed - captures first weekConsumed) ].
-	sessionMoved < self class minimumSessionMoved ifTrue: [ ^ nil ].
-	^ weekMoved * 100 / sessionMoved
+	sessionShare := aPercent.
+	sessionShareIsRough := false
 ]
 
 { #category : 'accessing' }

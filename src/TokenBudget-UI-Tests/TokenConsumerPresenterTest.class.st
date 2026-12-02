@@ -44,6 +44,7 @@ TokenConsumerPresenterTest >> setUp [
 	store := TokenProfileStore new.
 	store selected
 		weekResetsEvery: #Monday at: '21:00';
+		autoFill: false;
 		week: 50.
 	usage := TokenUsageReader new.
 	presenter := self newPresenter
@@ -53,7 +54,7 @@ TokenConsumerPresenterTest >> setUp [
 TokenConsumerPresenterTest >> testAddProfileNamedSelectsIt [
 
 	presenter addProfileNamed: 'work'.
-	self assert: presenter profileList items asArray equals: #( 'Default' 'work' ).
+	self assert: presenter profileList items asArray equals: #( 'Sunday weekly reset' 'Monday weekly reset' 'work' ).
 	self assert: presenter profileList selectedItem equals: 'work'
 ]
 
@@ -91,6 +92,16 @@ TokenConsumerPresenterTest >> testCheckingAutoFillTakesClaudeUsage [
 	self assert: (TokenProfileStore loadFrom: file) selected weekConsumed equals: 41.2
 ]
 
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testCheckingAutoFillTellsWhenTheSessionShareIsRough [
+
+	usage
+		week: 50 resetAt: nil;
+		roughSessionShare: 5.
+	presenter autoFillCheckBox state: true.
+	self assert: (presenter usageLabel label includesSubstring: 'rough')
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testCheckingAutoFillWithNoCaptureKeepsTheTypedValues [
 
@@ -115,11 +126,17 @@ TokenConsumerPresenterTest >> testIsInTheLibraryMenu [
 ]
 
 { #category : 'tests' }
+TokenConsumerPresenterTest >> testListsTheWeeklyResetProfiles [
+
+	self assert: presenter profileList items asArray equals: #( 'Sunday weekly reset' 'Monday weekly reset' )
+]
+
+{ #category : 'tests' }
 TokenConsumerPresenterTest >> testRemoveSelectedProfile [
 
 	presenter addProfileNamed: 'work'.
 	presenter removeSelectedProfile.
-	self assert: presenter profileList items asArray equals: #( 'Default' ).
+	self assert: presenter profileList items asArray equals: #( 'Sunday weekly reset' 'Monday weekly reset' ).
 	self assert: presenter weekInput number equals: 50
 ]
 
@@ -127,16 +144,21 @@ TokenConsumerPresenterTest >> testRemoveSelectedProfile [
 TokenConsumerPresenterTest >> testRenameSelectedProfile [
 
 	presenter renameSelectedProfile: 'home'.
-	self assert: presenter profileList items asArray equals: #( 'home' ).
+	self assert: presenter profileList items asArray equals: #( 'home' 'Monday weekly reset' ).
 	self assert: presenter profileList selectedItem equals: 'home'
 ]
 
 { #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunGivesTheWeekAtPaceOfEachDay [
+TokenConsumerPresenterTest >> testRunKeepsTheShownRoughSessionShare [
 
-	presenter weekInput number: 3.
+	usage
+		week: 50 resetAt: nil;
+		roughSessionShare: 61 / 5.
+	presenter autoFillCheckBox state: true.
+	presenter autoFillCheckBox state: false.
 	presenter run.
-	self assert: (self planColumn: 6) equals: #( 15 29 43 57 71 85 98 )
+	self assert: store selected sessionShare equals: 61 / 5.
+	self assert: store selected isSessionShareRough
 ]
 
 { #category : 'tests' }
@@ -149,6 +171,13 @@ TokenConsumerPresenterTest >> testRunKeepsTheTypedSession [
 	self assert: store selected sessionResetAt equals: (DateAndTime fromString: '2026-12-01T12:00:00+00:00')
 ]
 
+{ #category : 'tests - advice' }
+TokenConsumerPresenterTest >> testRunPlansTheWholeWeek [
+
+	presenter run.
+	self assert: (((self planColumn: 2) inject: 0 into: [ :sum :each | sum + each ]) closeTo: 50)
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testRunPutsAPassedSessionResetOnTheNextDay [
 
@@ -156,14 +185,6 @@ TokenConsumerPresenterTest >> testRunPutsAPassedSessionResetOnTheNextDay [
 	presenter sessionResetInput text: '09:00'.
 	presenter run.
 	self assert: store selected sessionResetAt equals: (DateAndTime fromString: '2026-12-02T09:00:00+00:00')
-]
-
-{ #category : 'tests' }
-TokenConsumerPresenterTest >> testRunReachesAHundredPercentAtTheReset [
-
-	presenter weekInput number: 70.
-	presenter run.
-	self assert: ((self planColumn: 3) last closeTo: 100)
 ]
 
 { #category : 'tests - session share' }
@@ -193,11 +214,37 @@ TokenConsumerPresenterTest >> testRunShowsOneRowPerDayUntilTheReset [
 	self assert: (self planColumn: 1) equals: ((1 to: 7) collect: [ :day | Date year: 2026 month: 12 day: day ] as: Array)
 ]
 
-{ #category : 'tests' }
-TokenConsumerPresenterTest >> testRunSummarizesTheWeek [
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithAChangedSessionShareMakesItTyped [
 
+	usage
+		week: 50 resetAt: nil;
+		roughSessionShare: 61 / 5.
+	presenter autoFillCheckBox state: true.
+	presenter autoFillCheckBox state: false.
+	presenter sessionShareInput text: '9'.
 	presenter run.
-	self assert: presenter summaryText text asString equals: 'Week: 50% left, resets on Monday 2026-12-07 at 21:00.'
+	self assert: store selected sessionShare equals: 9.
+	self deny: store selected isSessionShareRough
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithAPreciseSessionShareDoesNotMarkTheWork [
+
+	presenter sessionShareInput text: '5'.
+	presenter run.
+	self assert: ((self planColumn: 3) noneSatisfy: [ :work | work first = $~ ])
+]
+
+{ #category : 'tests - session share' }
+TokenConsumerPresenterTest >> testRunWithARoughSessionShareMarksTheWorkAsApproximate [
+
+	usage
+		week: 50 resetAt: nil;
+		roughSessionShare: 5.
+	presenter autoFillCheckBox state: true.
+	presenter run.
+	self assert: ((self planColumn: 3) allSatisfy: [ :work | work first = $~ ])
 ]
 
 { #category : 'tests' }
@@ -235,30 +282,22 @@ TokenConsumerPresenterTest >> testRunWithAutoFillTakesClaudeUsage [
 	self assert: presenter weekInput number equals: 41.2
 ]
 
-{ #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheLatestStart [
+{ #category : 'tests - advice' }
+TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheWorkOfEachDay [
 
+	| consumer |
 	presenter sessionShareInput text: '5'.
 	presenter run.
-	self
-		assert: presenter summaryText text asString lines second
-		equals: 'Latest start with full sessions: Friday 2026-12-04 at 13:00.'
+	consumer := store selected consumerAt: self now.
+	self assert: (self planColumn: 3) equals: ((self planColumn: 2) collect: [ :burn | consumer workStringFor: burn ])
 ]
 
-{ #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheSessionsOfEachDay [
+{ #category : 'tests - advice' }
+TokenConsumerPresenterTest >> testRunWithSessionShareShowsTheAdvice [
 
 	presenter sessionShareInput text: '5'.
 	presenter run.
-	self assert: (self planColumn: 4) equals: ((self planColumn: 2) collect: [ :burn | burn / 5 ])
-]
-
-{ #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunWithSessionShareGivesTheWeekMinimums [
-
-	presenter sessionShareInput text: '5'.
-	presenter run.
-	self assert: (self planColumn: 5) equals: #( 50 50 50 59 73 87 100 )
+	self assert: presenter summaryText text asString equals: ((store selected consumerAt: self now) adviceStringAt: self now)
 ]
 
 { #category : 'tests' }
@@ -269,18 +308,21 @@ TokenConsumerPresenterTest >> testRunWithoutAutoFillIgnoresClaudeUsage [
 	self assert: store selected weekConsumed equals: 50
 ]
 
-{ #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunWithoutSessionShareGivesNoMinimums [
+{ #category : 'tests - advice' }
+TokenConsumerPresenterTest >> testRunWithoutSessionShareGivesNoWork [
 
 	presenter run.
-	self assert: ((self planColumn: 5) allSatisfy: [ :each | each isNil ])
+	self assert: ((self planColumn: 3) allSatisfy: [ :each | each isNil ])
 ]
 
-{ #category : 'tests - session share' }
-TokenConsumerPresenterTest >> testRunWithoutSessionShareGivesNoSessions [
+{ #category : 'tests - advice' }
+TokenConsumerPresenterTest >> testRunWithoutSessionShareTellsHowToGetIt [
 
 	presenter run.
-	self assert: ((self planColumn: 4) allSatisfy: [ :each | each isNil ])
+	self
+		assert: presenter summaryText text asString lines last
+		equals:
+		'Type how much of the week a full session burns (Session = week %), or check Fill from Claude Code, to get hours of work and the last moment to work more.'
 ]
 
 { #category : 'tests' }
@@ -289,9 +331,9 @@ TokenConsumerPresenterTest >> testSelectingAProfileShowsIt [
 	(store addProfileNamed: 'work') week: 10.
 	presenter := self newPresenter.
 	self assert: presenter weekInput number equals: 10.
-	presenter profileList selectItem: 'Default'.
+	presenter profileList selectItem: 'Sunday weekly reset'.
 	self assert: presenter weekInput number equals: 50.
-	self assert: store selected name equals: 'Default'
+	self assert: store selected name equals: 'Sunday weekly reset'
 ]
 
 { #category : 'tests' }
@@ -315,7 +357,7 @@ TokenConsumerPresenterTest >> testShowsTheDefaultNight [
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testShowsTheSelectedProfile [
 
-	self assert: presenter profileList selectedItem equals: 'Default'.
+	self assert: presenter profileList selectedItem equals: 'Sunday weekly reset'.
 	self assert: presenter weekInput number equals: 50.
 	self assert: presenter resetDayList selectedItem equals: #Monday.
 	self assert: presenter resetTimeInput text equals: '21:00'

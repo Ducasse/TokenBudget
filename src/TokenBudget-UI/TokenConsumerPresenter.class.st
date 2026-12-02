@@ -1,5 +1,5 @@
 "
-I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button and the plan as a table: day, percents to burn, full sessions that burn them, and three weekly percents at the end of the day to compare: reached by following the plan (Planned), reached at the pace of the week so far (At pace), and to reach at least (At least: below it, the following days cannot burn what is left). When the session share is known, the summary gives the latest start with full sessions (or what will be lost) and the moment from which the pace so far gets stuck.
+I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button, then what to do in words (`TokenConsumer>>adviceStringAt:`: a verdict on the pace of the week so far, and the work of today and tomorrow) and the hours of work to do each day until the weekly reset. Hours of work and the last moment to work more need the session share: without it, the advice keeps the verdict, gives the work in percents and tells how to give the share.
 Run (`run`) takes the fields, and when enabled what Claude Code reported (through a `TokenUsageReader`), into the selected profile, saves the store, and shows the plan of its `TokenConsumer`.
 
 ## Examples
@@ -163,6 +163,22 @@ TokenConsumerPresenter >> addProfileNamed: aString [
 ]
 
 { #category : 'private' }
+TokenConsumerPresenter >> adviceOf: aTokenConsumer at: aDateAndTime [
+	"Answer the advice of aTokenConsumer, followed, when the session share is unknown, by how to give it."
+
+	| advice |
+	advice := aTokenConsumer adviceStringAt: aDateAndTime.
+	aTokenConsumer sessionShare ifNotNil: [ ^ advice ].
+	^ String streamContents: [ :stream |
+		  stream
+			  nextPutAll: advice;
+			  cr;
+			  cr;
+			  nextPutAll:
+				  'Type how much of the week a full session burns (Session = week %), or check Fill from Claude Code, to get hours of work and the last moment to work more.' ]
+]
+
+{ #category : 'private' }
 TokenConsumerPresenter >> autoFill: aProfile [
 
 	| usage |
@@ -179,7 +195,9 @@ TokenConsumerPresenter >> autoFill: aProfile [
 			 self printDayOf: captured asDate on: stream.
 			 stream nextPutAll: ' at '.
 			 stream nextPutAll: (self timeString: captured asLocal) ].
-		 stream nextPut: $. ])
+		 stream nextPut: $..
+		 aProfile isSessionShareRough ifTrue: [
+			 stream nextPutAll: ' The session share is a rough estimate (~): it gets precise as you use more of your sessions.' ] ])
 ]
 
 { #category : 'private' }
@@ -279,7 +297,7 @@ TokenConsumerPresenter >> defaultLayout [
 		  height: 195;
 		  add: usageLabel expand: false;
 		  add: runButton expand: false;
-		  add: summaryText height: StandardFonts defaultFont height * 4 + 24;
+		  add: summaryText height: StandardFonts defaultFont height * 8 + 24;
 		  add: planTable;
 		  yourself
 ]
@@ -315,11 +333,7 @@ TokenConsumerPresenter >> initializePlanPresenters [
 		addColumn: ((SpStringTableColumn title: 'Day' evaluated: [ :row | self dayString: row first ])
 			 width: (StandardFonts defaultFont widthOfString: 'Wednesday 2026-12-30') + 30;
 			 yourself);
-		addColumn: (SpStringTableColumn title: 'Burn %' evaluated: [ :row | row second printShowingDecimalPlaces: 1 ]);
-		addColumn: (SpStringTableColumn title: 'Sessions' evaluated: [ :row | self optionalString: row fourth ]);
-		addColumn: (SpStringTableColumn title: 'Planned %' evaluated: [ :row | row third printShowingDecimalPlaces: 1 ]);
-		addColumn: (SpStringTableColumn title: 'At pace %' evaluated: [ :row | self optionalString: row sixth ]);
-		addColumn: (SpStringTableColumn title: 'At least %' evaluated: [ :row | self optionalString: row fifth ])
+		addColumn: (SpStringTableColumn title: 'Hours of work you should do' evaluated: [ :row | row third ifNil: [ '' ] ])
 ]
 
 { #category : 'initialization' }
@@ -410,12 +424,6 @@ TokenConsumerPresenter >> numberIn: aTextInput [
 	text := aTextInput text trimBoth.
 	text ifEmpty: [ ^ nil ].
 	^ Number readFrom: text ifFail: [ nil ]
-]
-
-{ #category : 'private' }
-TokenConsumerPresenter >> optionalString: aNumberOrNil [
-
-	^ aNumberOrNil ifNil: [ '' ] ifNotNil: [ :number | number printShowingDecimalPlaces: 1 ]
 ]
 
 { #category : 'private' }
@@ -510,29 +518,22 @@ TokenConsumerPresenter >> resetTimeInput [
 
 { #category : 'private' }
 TokenConsumerPresenter >> rowsOf: aTokenConsumer from: aDateAndTime [
-	"Answer one row per day: its date, the percents to burn that day, the weekly percents reached at its end, the full sessions that burn them, the weekly percents to reach at least by its end and the weekly percents reached at the pace of the week so far (the last three nil when unknown)."
+	"Answer one row per day: its date, the weekly percents to burn that day and the time of work that burns them at full session speed (nil when the session share is unknown, marked with ~ when it is rough)."
 
-	| plan minimums atPace reached |
-	plan := aTokenConsumer planFrom: aDateAndTime.
-	minimums := aTokenConsumer weekMinimumsFrom: aDateAndTime.
-	atPace := aTokenConsumer weekAtPaceFrom: aDateAndTime.
-	reached := aTokenConsumer weekConsumed.
-	^ (1 to: plan size) collect: [ :index |
-		  | day |
-		  day := plan at: index.
-		  reached := reached + day value.
+	| prefix |
+	prefix := self model selected isSessionShareRough
+		          ifTrue: [ '~' ]
+		          ifFalse: [ '' ].
+	^ (aTokenConsumer planFrom: aDateAndTime) collect: [ :day |
 		  {
 			  day key.
 			  day value.
-			  reached.
-			  (aTokenConsumer sessionsToBurn: day value).
-			  (minimums at: index) value.
-			  (atPace at: index) value } ]
+			  ((aTokenConsumer workStringFor: day value) ifNotNil: [ :work | prefix , work ]) } ]
 ]
 
 { #category : 'actions' }
 TokenConsumerPresenter >> run [
-	"Take the fields (and, when enabled, what Claude Code reported) into the selected profile, save the profiles and show the plan until the weekly reset."
+	"Take the fields (and, when enabled, what Claude Code reported) into the selected profile, save the profiles, and show what to do: the verdict and today's work, then the work of each day until the weekly reset."
 
 	| now profile consumer |
 	now := clock value.
@@ -541,7 +542,7 @@ TokenConsumerPresenter >> run [
 	profile autoFill ifTrue: [ self autoFill: profile ].
 	self save.
 	consumer := profile consumerAt: now.
-	summaryText text: (consumer summaryStringAt: now).
+	summaryText text: (self adviceOf: consumer at: now).
 	planTable items: (self rowsOf: consumer from: now) asArray
 ]
 
@@ -586,6 +587,13 @@ TokenConsumerPresenter >> sessionShareInput [
 ]
 
 { #category : 'private' }
+TokenConsumerPresenter >> sessionShareStringOf: aProfile [
+	"Answer the session share of aProfile as shown in its field: rounded, empty when unknown."
+
+	^ aProfile sessionShare ifNil: [ '' ] ifNotNil: [ :percent | self percentString: percent ]
+]
+
+{ #category : 'private' }
 TokenConsumerPresenter >> showProfile [
 	"Fill the fields from the selected profile."
 
@@ -598,13 +606,14 @@ TokenConsumerPresenter >> showProfile [
 	weekInput number: profile weekConsumed.
 	sessionInput text: (profile sessionConsumed ifNil: [ '' ] ifNotNil: [ :percent | percent printString ]).
 	sessionResetInput text: (profile sessionResetAt ifNil: [ '' ] ifNotNil: [ :reset | self timeString: reset ]).
-	sessionShareInput text: (profile sessionShare ifNil: [ '' ] ifNotNil: [ :percent | self percentString: percent ]).
+	sessionShareInput text: (self sessionShareStringOf: profile).
 	autoFillCheckBox state: profile autoFill.
 	usageFileInput text: profile usageFile
 ]
 
 { #category : 'private' }
 TokenConsumerPresenter >> storeFieldsIn: aProfile at: aDateAndTime [
+	"Store the fields in aProfile. The session share is only taken when it was changed, so that an estimated share keeps its precision and whether it is rough."
 
 	aProfile
 		weekResetsEvery: resetDayList selectedItem at: resetTimeInput text trimBoth;
@@ -612,8 +621,9 @@ TokenConsumerPresenter >> storeFieldsIn: aProfile at: aDateAndTime [
 		week: weekInput number;
 		autoFill: autoFillCheckBox state;
 		usageFile: usageFileInput text trimBoth;
-		session: self sessionPercent resetAt: (self sessionResetAfter: aDateAndTime);
-		sessionShare: (self numberIn: sessionShareInput)
+		session: self sessionPercent resetAt: (self sessionResetAfter: aDateAndTime).
+	sessionShareInput text trimBoth = (self sessionShareStringOf: aProfile) ifFalse: [
+		aProfile sessionShare: (self numberIn: sessionShareInput) ]
 ]
 
 { #category : 'accessing' }

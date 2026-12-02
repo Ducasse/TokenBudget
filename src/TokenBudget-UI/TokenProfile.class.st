@@ -1,5 +1,5 @@
 "
-I am one saved configuration of the token planner: the weekly reset (`weekResetDay`, `weekResetTime`), the night when no token is used (`nightStart`, `nightHours`), whether to fill the consumption from Claude Code (`autoFill`, `usageFile`), the last consumption entered for the week and the session, and the session share (`sessionShare`: the weekly percents that one full session burns, estimated by Claude Code captures or typed).
+I am one saved configuration of the token planner: the weekly reset (`weekResetDay`, `weekResetTime`), the night when no token is used (`nightStart`, `nightHours`), whether to fill the consumption from Claude Code (`autoFill`, `usageFile`), the last consumption entered for the week and the session, and the session share (`sessionShare`: the weekly percents that one full session burns, estimated by Claude Code captures or typed; `isSessionShareRough` tells whether it is a rough estimate).
 `consumerAt:` turns me into a `TokenConsumer` for a given moment; `updateFromUsage:` takes what a `TokenUsageReader` read.
 
 ## Examples
@@ -12,6 +12,7 @@ TokenConsumerPresenter exampleRun
 
 - I keep the weekly reset as a day and a time rather than a moment, so that it stays right week after week without being entered again.
 - My values are only strings, numbers, symbols, booleans and a `DateAndTime`, so that STON writes me in a readable preference file.
+- I keep the session share across weekly resets: a rough estimate, made from the few captures of a new week, only replaces another rough estimate, never a precise or typed share.
 - The session is optional: `consumerAt:` leaves it out when it is unknown or when its reset has passed.
 
 ## Usage
@@ -32,7 +33,8 @@ Class {
 		'weekConsumed',
 		'sessionConsumed',
 		'sessionResetAt',
-		'sessionShare'
+		'sessionShare',
+		'sessionShareIsRough'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -43,6 +45,17 @@ TokenProfile class >> defaultUsageFile [
 	"Answer the path of the file where the Claude Code status line copies its rate limits."
 
 	^ (FileLocator home / '.claude' / 'token-usage.json') fullName
+]
+
+{ #category : 'instance creation' }
+TokenProfile class >> mondayWeeklyReset [
+	"Answer a profile like sundayWeeklyReset, but whose week resets on Monday at 21:00."
+
+	^ (self named: 'Monday weekly reset')
+		  weekResetsEvery: #Monday at: '21:00';
+		  nightFrom: '22:00' hours: 10;
+		  autoFill: true;
+		  yourself
 ]
 
 { #category : 'instance creation' }
@@ -70,6 +83,17 @@ TokenProfile class >> next: aTimeString after: aDateAndTime [
 	^ candidate > aDateAndTime
 		  ifTrue: [ candidate ]
 		  ifFalse: [ candidate + 1 day ]
+]
+
+{ #category : 'instance creation' }
+TokenProfile class >> sundayWeeklyReset [
+	"Answer the default profile: a week resetting on Sunday at 23:00, a night from 22:00 for 10 hours, filled from Claude Code."
+
+	^ (self named: 'Sunday weekly reset')
+		  weekResetsEvery: #Sunday at: '23:00';
+		  nightFrom: '22:00' hours: 10;
+		  autoFill: true;
+		  yourself
 ]
 
 { #category : 'accessing' }
@@ -124,6 +148,13 @@ TokenProfile >> initialize [
 	autoFill := false.
 	usageFile := self class defaultUsageFile.
 	weekConsumed := 0
+]
+
+{ #category : 'testing' }
+TokenProfile >> isSessionShareRough [
+	"Answer whether the session share is a rough estimate from too few Claude Code captures; profiles saved before it was known answer false."
+
+	^ sessionShareIsRough ifNil: [ false ]
 ]
 
 { #category : 'accessing' }
@@ -195,14 +226,15 @@ TokenProfile >> sessionShare [
 
 { #category : 'accessing' }
 TokenProfile >> sessionShare: aPercent [
-	"Set the weekly percents that one full session burns; nil when unknown."
+	"Set the weekly percents that one full session burns, as typed; nil when unknown."
 
-	sessionShare := aPercent
+	sessionShare := aPercent.
+	sessionShareIsRough := false
 ]
 
 { #category : 'computing' }
 TokenProfile >> updateFromUsage: aTokenUsageReader [
-	"Take what Claude Code reported: the week consumption and reset, the session, and the session share estimated from the history. What it did not report stays as it is."
+	"Take what Claude Code reported: the week consumption and reset, the session, and the session share estimated from the history. A rough estimate never replaces a precise or typed share. What it did not report stays as it is."
 
 	| reset |
 	aTokenUsageReader weekConsumed ifNotNil: [ :percent | weekConsumed := percent ].
@@ -211,7 +243,10 @@ TokenProfile >> updateFromUsage: aTokenUsageReader [
 		weekResetDay := reset dayOfWeekName asSymbol.
 		weekResetTime := String streamContents: [ :stream | reset asTime print24: true showSeconds: false on: stream ] ].
 	aTokenUsageReader sessionConsumed ifNotNil: [ :percent | self session: percent resetAt: aTokenUsageReader sessionResetAt ].
-	aTokenUsageReader sessionShare ifNotNil: [ :percent | sessionShare := percent ]
+	aTokenUsageReader sessionShare ifNil: [ ^ self ].
+	(aTokenUsageReader isSessionShareRough and: [ sessionShare isNotNil and: [ self isSessionShareRough not ] ]) ifTrue: [ ^ self ].
+	sessionShare := aTokenUsageReader sessionShare.
+	sessionShareIsRough := aTokenUsageReader isSessionShareRough
 ]
 
 { #category : 'accessing' }

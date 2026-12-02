@@ -58,6 +58,113 @@ TokenConsumerTest >> sharesOf: aConsumer from: aString [
 	^ (aConsumer planFrom: (DateAndTime fromString: aString)) collect: [ :each | each value ] as: Array
 ]
 
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceAtTheStartOfTheWeekHasNoVerdict [
+
+	self assert:
+		((self pacedConsumer adviceStringAt: (DateAndTime fromString: '2026-11-26T12:00:00+00:00')) beginsWith: 'Today (Thursday): ')
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceDuringTheNightGivesTomorrow [
+
+	self
+		assert: ((self pacedConsumer adviceStringAt: (DateAndTime fromString: '2026-12-01T23:00:00+00:00')) lines last: 3)
+		equals: #( 'Today (Tuesday): nothing more to do, the rest of the day is inactive.'
+			   'Tomorrow (Wednesday): you should work 12h27 to follow the plan.'
+			   'This burns 24.9% of the week, about 2.5 sessions.' )
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceGivesLessThanASession [
+
+	self
+		assert: (self pacedConsumer
+			 week: 90;
+			 adviceStringAt: self now) lines fourth
+		equals: 'This burns 4% of the week, about 0.4 of a session.'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceGivesTheWorkOfTodayAndTomorrow [
+	"Today gets 32 * 12 / 30 = 12.8 percents and Wednesday 32 * 14 / 30 = 14.9; a full session burns 10 in 5 hours, 2 per hour: 6.4 and 7.47 hours."
+
+	self
+		assert: ((self pacedConsumer adviceStringAt: self now) lines allButFirst: 2)
+		equals: #( 'Today (Tuesday): you should work 6h24 more to follow the plan.'
+			   'This burns 12.8% of the week, about 1.3 sessions.' 'Tomorrow (Wednesday): you should work 7h28 to follow the plan.'
+			   'This burns 14.9% of the week, about 1.5 sessions.' )
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceOnTheLastDayHasNoTomorrow [
+
+	self deny:
+		((self pacedConsumer adviceStringAt: (DateAndTime fromString: '2026-12-03T09:00:00+00:00')) lines anySatisfy: [ :line |
+			 line beginsWith: 'Tomorrow' ])
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWhenBehindTellsWhatIsUnusedAndUntilWhen [
+
+	self
+		assert: (self pacedConsumer adviceStringAt: self now) lines first
+		equals:
+		'Behind: if you keep your current pace, 2% of the week will be unused at the reset. Work more before Thursday 2026-12-03 at 10:00: after that, even working every hour cannot use it all.'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWhenOnTrackTellsTheReset [
+
+	self
+		assert: (self pacedConsumer
+			 week: 85;
+			 adviceStringAt: self now) lines first
+		equals: 'On track: if you keep your current pace, you will use the whole week before it resets on Thursday 2026-12-03 at 12:00.'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWhenTooLateTellsWhatIsLost [
+
+	self
+		assert: (self sessionLimitedConsumer
+			 week: 70;
+			 adviceStringAt: self now) lines first
+		equals: 'Too late: even if you work every remaining hour, 0.5% of the week will be unused at the reset.'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWithoutSessionShareGivesTodayInPercents [
+
+	self
+		assert: ((self dayOnlyConsumer
+			  week: 70;
+			  adviceStringAt: self now) lines allButFirst: 2)
+		equals: #( 'Today (Tuesday): you should burn 12% of the week more to follow the plan.'
+			   'Tomorrow (Wednesday): you should burn 14% of the week to follow the plan.' )
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWithoutSessionShareWhenBehindTellsWhatIsUnused [
+	"34 percents in 68 active hours: 0.5 per hour, so 49 at the reset."
+
+	self
+		assert: (self dayOnlyConsumer
+			 week: 34;
+			 adviceStringAt: self now) lines first
+		equals: 'Behind: if you keep your current pace, 51% of the week will be unused at the reset.'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testAdviceWithoutSessionShareWhenOnTrack [
+
+	self
+		assert: (self dayOnlyConsumer
+			 week: 70;
+			 adviceStringAt: self now) lines first
+		equals: 'On track: if you keep your current pace, you will use the whole week before it resets on Thursday 2026-12-03 at 12:00.'
+]
+
 { #category : 'tests - inactive period' }
 TokenConsumerTest >> testCustomInactivePeriod [
 	"Inactive from 20:00 to 8:00: 10 + 12 + 4 active hours."
@@ -446,4 +553,22 @@ TokenConsumerTest >> testWeekResetsEveryAtAfter [
 	consumer := self consumer.
 	consumer weekResetsEvery: #Monday at: '21:00' after: self now.
 	self assert: consumer weekResetAt equals: (DateAndTime fromString: '2026-12-07T21:00:00+00:00')
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testWorkStringIsTheTimeAtFullSessionSpeed [
+
+	self assert: (self pacedConsumer workStringFor: 64 / 5) equals: '6h24'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testWorkStringOfLessThanAnHour [
+
+	self assert: (self pacedConsumer workStringFor: 1) equals: '0h30'
+]
+
+{ #category : 'tests - advice' }
+TokenConsumerTest >> testWorkStringWithoutSessionShareIsNil [
+
+	self assert: (self dayOnlyConsumer workStringFor: 10) isNil
 ]

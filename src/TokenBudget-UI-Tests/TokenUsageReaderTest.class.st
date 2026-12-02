@@ -74,11 +74,11 @@ TokenUsageReaderTest >> testMissingFileIsNotAvailable [
 ]
 
 { #category : 'tests - session share' }
-TokenUsageReaderTest >> testNoSessionShareWithTooFewSessionPercents [
+TokenUsageReaderTest >> testNoSessionShareWhenTheWeekDidNotMove [
 
 	self assert: (self readJson: self fullJson history: {
 		 (self line: 10 week: 20 sessionResetAt: 1764590400).
-		 (self line: 15 week: 21 sessionResetAt: 1764590400) }) sessionShare isNil
+		 (self line: 15 week: 20 sessionResetAt: 1764590400) }) sessionShare isNil
 ]
 
 { #category : 'tests - session share' }
@@ -115,6 +115,26 @@ TokenUsageReaderTest >> testReadsTheWeek [
 	usage := self readJson: self fullJson.
 	self assert: usage weekConsumed equals: 41.2.
 	self assert: usage weekResetAt equals: (DateAndTime fromUnixTime: 1765141200)
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testRoughSessionShareWithTooFewSessionPercents [
+	"5 session percents moved the week by 1: a full session is about 20 weekly percents, but rounding makes it rough."
+
+	| reader |
+	reader := self readJson: self fullJson history: {
+		          (self line: 10 week: 20 sessionResetAt: 1764590400).
+		          (self line: 15 week: 21 sessionResetAt: 1764590400) }.
+	self assert: reader sessionShare equals: 20.
+	self assert: reader isSessionShareRough
+]
+
+{ #category : 'tests - session share' }
+TokenUsageReaderTest >> testSessionShareFromEnoughSessionPercentsIsNotRough [
+
+	self deny: (self readJson: self fullJson history: {
+		 (self line: 10 week: 20 sessionResetAt: 1764590400).
+		 (self line: 60 week: 25 sessionResetAt: 1764590400) }) isSessionShareRough
 ]
 
 { #category : 'tests - session share' }
