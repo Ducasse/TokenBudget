@@ -1,5 +1,5 @@
 "
-I am the tool to plan the weekly token budget of Claude day by day. I show the `TokenProfile`s of a `TokenProfileStore` (my model), the fields of the selected one, a Run button, then what to do in words (`TokenConsumer>>adviceStringAt:`: a verdict on the pace of the week so far, and the work of today and tomorrow) and the hours of work to do each day until the weekly reset. Hours of work and the last moment to work more need the session share: without it, the advice keeps the verdict, gives the work in percents and tells how to give the share.
+I am the tool to plan the weekly token budget of Claude day by day. I show, from top to bottom, a bar to choose and manage the `TokenProfile`s of a `TokenProfileStore` (my model) ending with a Hide profile check box, the information of the selected one (`profileInfo`: its fields and what Claude Code reported), a Run button as wide as the window, then what to do in words (`TokenConsumer>>adviceStringAt:`: a verdict on the pace of the week so far, and the work of today and tomorrow) and the hours of work to do each day until the weekly reset. Hours of work and the last moment to work more need the session share: without it, the advice keeps the verdict, gives the work in percents and tells how to give the share.
 Run (`run`) takes the fields, and when enabled what Claude Code reported (through a `TokenUsageReader`), into the selected profile, saves the store, and shows the plan of its `TokenConsumer`.
 
 ## Examples
@@ -12,6 +12,8 @@ TokenConsumerPresenter exampleRun
 
 - The weekly reset and the night are kept in the profile, so that day after day only the weekly consumption (and optionally the session) is updated, or nothing at all with the auto-fill.
 - Edits are taken into the profile when running, not when typed: switching profiles shows the saved values. Checking ""Fill from Claude Code"" is the exception: it fills and saves the profile at once, so the user sees what Claude Code reported without running.
+- Hide profile replaces `profileInfo` and the day table in my layout by empty presenters (`replace:with:withConstraints:`) and shrinks the window by their heights, so that day to day the tool only shows the profile bar, Run and the advice. The fields stay alive while hidden: Run still takes them.
+- The Hide profile check box is sized to its label by a style of my application (`newTokenBudgetApplication`) rather than by a `width:` constraint, which the Morphic box layout does not lay out right (the expanding neighbour keeps its old share and the row grows taller).
 - The file, the clock and the usage reader are replaceable (`file:`, `clock:`, `usageReader:`), so that the tool can work on memory files and fixed moments.
 
 ## Usage
@@ -71,7 +73,7 @@ Set up the Pharo TokenBudget tool so that its ""Fill from Claude Code"" option w
    echo '{""model"":{""display_name"":""Test""},""rate_limits"":{""five_hour"":{""used_percentage"":12,""resets_at"":1800000000},""seven_day"":{""used_percentage"":34,""resets_at"":1800300000}}}' | HOME=<that folder> ~/.claude/statusline.sh
    <that folder>/.claude/token-usage.json must hold captured_at and the last rate_limits, and <that folder>/.claude/token-usage-history.jsonl exactly 2 lines (an unchanged capture is not appended). Show me both, then delete the folder. Rate limits are only reported for a Claude subscription (Pro or Max).
 
-4. Tell me to open the tool from the Library menu of Pharo (Token budget) or with TokenConsumerPresenter open, and to check ""Fill from Claude Code"". The ""Session = week %"" field fills by itself once about 20 session percents have been used; until then it can be typed.
+4. Tell me to open the tool from the Library menu of Pharo (Token budget) or with TokenConsumerPresenter open, and to check ""Fill from Claude Code"". The ""Session = week %"" field fills by itself as soon as both counters have moved, as a rough estimate (hours shown with ~) until about 20 session percents have been used; it can also be typed.
 ```
 
 The capture is refreshed each time the status line is, and only for a Claude subscription: without one, Claude Code reports no rate limits and the typed values are used.
@@ -101,7 +103,12 @@ Class {
 		'clock',
 		'usageReader',
 		'sessionShareInput',
-		'summaryText'
+		'summaryText',
+		'profileInfo',
+		'profileInfoPlaceholder',
+		'hideProfileCheckBox',
+		'planTablePlaceholder',
+		'hiddenPlanTableHeight'
 	],
 	#category : 'TokenBudget-UI',
 	#package : 'TokenBudget-UI'
@@ -124,7 +131,7 @@ TokenConsumerPresenter class >> instanceOnMemoryProfiles [
 	"A tool on a new store saved in memory, so that trying it leaves the preference file untouched."
 
 	<sampleInstance>
-	^ (self newApplication: SpApplication new model: TokenProfileStore new)
+	^ (self newApplication: self newTokenBudgetApplication model: TokenProfileStore new)
 		  file: FileSystem memory / 'profiles.ston';
 		  yourself
 ]
@@ -141,11 +148,31 @@ TokenConsumerPresenter class >> menuCommandOn: aBuilder [
 		iconName: #calendar
 ]
 
+{ #category : 'instance creation' }
+TokenConsumerPresenter class >> newTokenBudgetApplication [
+	"Answer an application with the styles of the tool."
+
+	^ SpApplication new
+		  addStyleSheetFromString: self styleSheetString;
+		  yourself
+]
+
 { #category : 'opening' }
 TokenConsumerPresenter class >> open [
 	"Open the tool on the profiles saved in the preference file."
 
-	^ (self newApplication: SpApplication new model: TokenProfileStore loadDefault) open
+	^ (self newApplication: self newTokenBudgetApplication model: TokenProfileStore loadDefault) open
+]
+
+{ #category : 'styles' }
+TokenConsumerPresenter class >> styleSheetString [
+	"Answer the styles of the tool: the Hide profile check box is as wide as its box and label, instead of the default width of check boxes, so that Run takes the rest of its row."
+
+	^ String streamContents: [ :stream |
+		  stream
+			  nextPutAll: '.application [ .hideProfile [ Geometry { #hResizing: false, #width: ';
+			  print: (StandardFonts defaultFont widthOfString: 'Hide profile') + 30;
+			  nextPutAll: ' } ] ]' ]
 ]
 
 { #category : 'actions' }
@@ -233,6 +260,7 @@ TokenConsumerPresenter >> connectPresenters [
 			self model selectNamed: name.
 			self showProfile ] ].
 	autoFillCheckBox whenChangedDo: [ :checked | self autoFillChanged: checked ].
+	hideProfileCheckBox whenChangedDo: [ :hidden | self profileHidden: hidden ].
 	self model ifNotNil: [ self refreshProfiles ]
 ]
 
@@ -247,55 +275,8 @@ TokenConsumerPresenter >> defaultLayout [
 
 	^ SpBoxLayout newTopToBottom
 		  spacing: 5;
-		  add: (SpBoxLayout newLeftToRight
-			   spacing: 5;
-			   add: profileList;
-			   add: addButton expand: false;
-			   add: renameButton expand: false;
-			   add: removeButton expand: false;
-			   yourself)
-		  expand: false;
-		  add: (SpGridLayout build: [ :builder |
-			   builder
-				   beColumnNotHomogeneous;
-				   column: 2 expand: true;
-				   rowSpacing: 5;
-				   columnSpacing: 10;
-				   add: 'Weekly reset';
-				   add: (SpBoxLayout newLeftToRight
-					    spacing: 5;
-					    add: resetDayList;
-					    add: resetTimeInput;
-					    yourself);
-				   nextRow;
-				   add: 'Night from';
-				   add: (SpBoxLayout newLeftToRight
-					    spacing: 5;
-					    add: nightStartInput width: (StandardFonts defaultFont widthOfString: '00:00') + 30;
-					    add: 'for' expand: false;
-					    add: nightHoursInput;
-					    add: 'hours' expand: false;
-					    yourself);
-				   nextRow;
-				   add: 'Week used %';
-				   add: weekInput;
-				   nextRow;
-				   add: 'Session used %';
-				   add: (SpBoxLayout newLeftToRight
-					    spacing: 5;
-					    add: sessionInput;
-					    add: 'resets at' expand: false;
-					    add: sessionResetInput;
-					    yourself);
-				   nextRow;
-				   add: 'Session = week %';
-				   add: sessionShareInput;
-				   nextRow;
-				   add: autoFillCheckBox;
-				   add: usageFileInput;
-				   nextRow ])
-		  height: 195;
-		  add: usageLabel expand: false;
+		  add: self profileBarLayout expand: false;
+		  add: profileInfo height: self profileInfoHeight;
 		  add: runButton expand: false;
 		  add: summaryText height: StandardFonts defaultFont height * 8 + 24;
 		  add: planTable;
@@ -306,6 +287,31 @@ TokenConsumerPresenter >> defaultLayout [
 TokenConsumerPresenter >> file: aFileReference [
 
 	file := aFileReference
+]
+
+{ #category : 'layout' }
+TokenConsumerPresenter >> hiddenConstraints [
+
+	^ SpBoxConstraints new
+		  height: 0;
+		  yourself
+]
+
+{ #category : 'private' }
+TokenConsumerPresenter >> hideProfileAndDays [
+	"Replace the profile information and the day table by empty presenters in my layout, and shrink the window by their heights."
+
+	(self layout presenters includes: profileInfo) ifFalse: [ ^ self ].
+	hiddenPlanTableHeight := planTable adapter ifNil: [ 0 ] ifNotNil: [ :tableAdapter | tableAdapter extent y ].
+	self layout replace: profileInfo with: profileInfoPlaceholder withConstraints: self hiddenConstraints.
+	self layout replace: planTable with: planTablePlaceholder withConstraints: self hiddenConstraints.
+	self resizeWindowBy: (self profileInfoHeight + hiddenPlanTableHeight) negated
+]
+
+{ #category : 'accessing' }
+TokenConsumerPresenter >> hideProfileCheckBox [
+
+	^ hideProfileCheckBox
 ]
 
 { #category : 'initialization' }
@@ -324,6 +330,10 @@ TokenConsumerPresenter >> initializePlanPresenters [
 		             label: 'Run';
 		             action: [ self run ];
 		             yourself.
+	hideProfileCheckBox := self newCheckBox
+		                       label: 'Hide profile';
+		                       addStyle: 'hideProfile';
+		                       yourself.
 	summaryText := self newText
 		               beNotEditable;
 		               beWrapWord;
@@ -342,7 +352,21 @@ TokenConsumerPresenter >> initializePresenters [
 	self initializeProfilePresenters.
 	self initializeSettingPresenters.
 	self initializeUsagePresenters.
+	self initializeProfileInfo.
 	self initializePlanPresenters
+]
+
+{ #category : 'initialization' }
+TokenConsumerPresenter >> initializeProfileInfo [
+
+	profileInfo := self newPresenter.
+	profileInfo layout: (SpBoxLayout newTopToBottom
+		 spacing: 5;
+		 add: self profileFieldsLayout height: self profileFieldsHeight;
+		 add: usageLabel expand: false;
+		 yourself).
+	profileInfoPlaceholder := self newNullPresenter.
+	planTablePlaceholder := self newNullPresenter
 ]
 
 { #category : 'initialization' }
@@ -452,6 +476,91 @@ TokenConsumerPresenter >> printDayOf: aDate on: aStream [
 	aDate printOn: aStream format: #( 3 2 1 $- 1 1 2 )
 ]
 
+{ #category : 'layout' }
+TokenConsumerPresenter >> profileBarLayout [
+
+	^ SpBoxLayout newLeftToRight
+		  spacing: 5;
+		  add: profileList;
+		  add: addButton expand: false;
+		  add: renameButton expand: false;
+		  add: removeButton expand: false;
+		  add: hideProfileCheckBox expand: false;
+		  yourself
+]
+
+{ #category : 'layout' }
+TokenConsumerPresenter >> profileFieldsHeight [
+
+	^ 195
+]
+
+{ #category : 'layout' }
+TokenConsumerPresenter >> profileFieldsLayout [
+
+	^ SpGridLayout build: [ :builder |
+		  builder
+			  beColumnNotHomogeneous;
+			  column: 2 expand: true;
+			  rowSpacing: 5;
+			  columnSpacing: 10;
+			  add: 'Weekly reset';
+			  add: (SpBoxLayout newLeftToRight
+				   spacing: 5;
+				   add: resetDayList;
+				   add: resetTimeInput;
+				   yourself);
+			  nextRow;
+			  add: 'Night from';
+			  add: (SpBoxLayout newLeftToRight
+				   spacing: 5;
+				   add: nightStartInput width: (StandardFonts defaultFont widthOfString: '00:00') + 30;
+				   add: 'for' expand: false;
+				   add: nightHoursInput;
+				   add: 'hours' expand: false;
+				   yourself);
+			  nextRow;
+			  add: 'Week used %';
+			  add: weekInput;
+			  nextRow;
+			  add: 'Session used %';
+			  add: (SpBoxLayout newLeftToRight
+				   spacing: 5;
+				   add: sessionInput;
+				   add: 'resets at' expand: false;
+				   add: sessionResetInput;
+				   yourself);
+			  nextRow;
+			  add: 'Session = week %';
+			  add: sessionShareInput;
+			  nextRow;
+			  add: autoFillCheckBox;
+			  add: usageFileInput;
+			  nextRow ]
+]
+
+{ #category : 'actions' }
+TokenConsumerPresenter >> profileHidden: aBoolean [
+	"Hide or show the profile information and the day table, so that the tool takes less space on the screen: only the profile bar, Run and the advice stay. Run still uses the hidden fields and fills the hidden table."
+
+	aBoolean
+		ifTrue: [ self hideProfileAndDays ]
+		ifFalse: [ self showProfileAndDays ]
+]
+
+{ #category : 'accessing' }
+TokenConsumerPresenter >> profileInfo [
+
+	^ profileInfo
+]
+
+{ #category : 'layout' }
+TokenConsumerPresenter >> profileInfoHeight [
+	"Answer the height of the profile information: its fields, then the line telling what Claude Code reported."
+
+	^ self profileFieldsHeight + 5 + StandardFonts defaultFont height + 10
+]
+
 { #category : 'accessing' }
 TokenConsumerPresenter >> profileList [
 
@@ -474,6 +583,12 @@ TokenConsumerPresenter >> refreshProfiles [
 		items: self model profileNames;
 		selectItem: name.
 	self showProfile
+]
+
+{ #category : 'accessing' }
+TokenConsumerPresenter >> removeButton [
+
+	^ removeButton
 ]
 
 { #category : 'actions' }
@@ -517,6 +632,13 @@ TokenConsumerPresenter >> resetTimeInput [
 ]
 
 { #category : 'private' }
+TokenConsumerPresenter >> resizeWindowBy: aNumber [
+	"Change the height of my window, when I am open in one, by aNumber pixels."
+
+	self withWindowDo: [ :window | window adapter ifNotNil: [ :windowAdapter | window resize: windowAdapter extent + (0 @ aNumber) ] ]
+]
+
+{ #category : 'private' }
 TokenConsumerPresenter >> rowsOf: aTokenConsumer from: aDateAndTime [
 	"Answer one row per day: its date, the weekly percents to burn that day and the time of work that burns them at full session speed (nil when the session share is unknown, marked with ~ when it is rough)."
 
@@ -544,6 +666,12 @@ TokenConsumerPresenter >> run [
 	consumer := profile consumerAt: now.
 	summaryText text: (self adviceOf: consumer at: now).
 	planTable items: (self rowsOf: consumer from: now) asArray
+]
+
+{ #category : 'accessing' }
+TokenConsumerPresenter >> runButton [
+
+	^ runButton
 ]
 
 { #category : 'private' }
@@ -609,6 +737,18 @@ TokenConsumerPresenter >> showProfile [
 	sessionShareInput text: (self sessionShareStringOf: profile).
 	autoFillCheckBox state: profile autoFill.
 	usageFileInput text: profile usageFile
+]
+
+{ #category : 'private' }
+TokenConsumerPresenter >> showProfileAndDays [
+	"Put the profile information and the day table back in place, and grow the window by the heights it lost when hiding them."
+
+	(self layout presenters includes: profileInfoPlaceholder) ifFalse: [ ^ self ].
+	self layout replace: profileInfoPlaceholder with: profileInfo withConstraints: (SpBoxConstraints new
+		 height: self profileInfoHeight;
+		 yourself).
+	self layout replace: planTablePlaceholder with: planTable withConstraints: SpBoxConstraints new.
+	self resizeWindowBy: self profileInfoHeight + hiddenPlanTableHeight
 ]
 
 { #category : 'private' }

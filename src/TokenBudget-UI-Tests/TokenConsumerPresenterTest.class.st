@@ -36,6 +36,13 @@ TokenConsumerPresenterTest >> planColumn: anIndex [
 	^ presenter planTable items collect: [ :row | row at: anIndex ] as: Array
 ]
 
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> profileBar [
+
+	^ presenter layout presenters detect: [ :each |
+		  (each isKindOf: SpBoxLayout) and: [ each presenters includes: presenter profileList ] ]
+]
+
 { #category : 'running' }
 TokenConsumerPresenterTest >> setUp [
 
@@ -117,6 +124,55 @@ TokenConsumerPresenterTest >> testDayColumnFitsTheLongestDay [
 	self assert: presenter planTable columns first width > (StandardFonts defaultFont widthOfString: 'Wednesday 2026-12-30')
 ]
 
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testHideProfileCheckBoxIsRightOfRemove [
+
+	self assert: self profileBar presenters last identicalTo: presenter hideProfileCheckBox.
+	self assert: (self profileBar presenters at: self profileBar presenters size - 1) identicalTo: presenter removeButton
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testHideProfileCheckBoxIsStyledToItsLabel [
+
+	self assert: (presenter hideProfileCheckBox styles includes: 'hideProfile')
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testHidingTheProfileAlsoHidesTheDayTable [
+
+	presenter hideProfileCheckBox state: true.
+	self deny: (presenter layout presenters includes: presenter planTable)
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testHidingTheProfileKeepsTheProfileBar [
+
+	presenter hideProfileCheckBox state: true.
+	presenter addProfileNamed: 'work'.
+	self assert: presenter profileList selectedItem equals: 'work'
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testHidingTheProfileRemovesItsInformation [
+
+	presenter hideProfileCheckBox state: true.
+	self deny: (presenter layout presenters includes: presenter profileInfo)
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testHidingTheProfileShrinksTheWindow [
+
+	| window height tableHeight |
+	window := presenter open.
+	[
+		height := window adapter extent y.
+		tableHeight := presenter planTable adapter extent y.
+		presenter hideProfileCheckBox state: true.
+		self assert: window adapter extent y equals: height - presenter profileInfoHeight - tableHeight.
+		presenter hideProfileCheckBox state: false.
+		self assert: window adapter extent y equals: height ] ensure: [ window close ]
+]
+
 { #category : 'tests - world menu' }
 TokenConsumerPresenterTest >> testIsInTheLibraryMenu [
 
@@ -129,6 +185,19 @@ TokenConsumerPresenterTest >> testIsInTheLibraryMenu [
 TokenConsumerPresenterTest >> testListsTheWeeklyResetProfiles [
 
 	self assert: presenter profileList items asArray equals: #( 'Sunday weekly reset' 'Monday weekly reset' )
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testNewApplicationDefinesTheHideProfileStyle [
+
+	self assert: (TokenConsumerPresenter styleSheetString includesSubstring: '.hideProfile')
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testProfileInformationIsShownByDefault [
+
+	self deny: presenter hideProfileCheckBox state.
+	self assert: (presenter layout presenters includes: presenter profileInfo)
 ]
 
 { #category : 'tests' }
@@ -146,6 +215,13 @@ TokenConsumerPresenterTest >> testRenameSelectedProfile [
 	presenter renameSelectedProfile: 'home'.
 	self assert: presenter profileList items asArray equals: #( 'home' 'Monday weekly reset' ).
 	self assert: presenter profileList selectedItem equals: 'home'
+]
+
+{ #category : 'tests' }
+TokenConsumerPresenterTest >> testRunButtonTakesTheWidthOfItsRow [
+
+	self assert: presenter layout presenters third identicalTo: presenter runButton.
+	self deny: (presenter layout constraintsFor: presenter runButton) isExpand
 ]
 
 { #category : 'tests - session share' }
@@ -300,6 +376,26 @@ TokenConsumerPresenterTest >> testRunWithSessionShareShowsTheAdvice [
 	self assert: presenter summaryText text asString equals: ((store selected consumerAt: self now) adviceStringAt: self now)
 ]
 
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testRunWithTheProfileHiddenStillFillsTheDayTable [
+
+	presenter sessionShareInput text: '5'.
+	presenter hideProfileCheckBox state: true.
+	presenter run.
+	presenter hideProfileCheckBox state: false.
+	self assert: presenter planTable items isNotEmpty
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testRunWithTheProfileHiddenUsesItsFields [
+
+	presenter sessionShareInput text: '5'.
+	presenter hideProfileCheckBox state: true.
+	presenter run.
+	self assert: store selected sessionShare equals: 5.
+	self assert: (presenter planTable items allSatisfy: [ :row | row third isNotNil ])
+]
+
 { #category : 'tests' }
 TokenConsumerPresenterTest >> testRunWithoutAutoFillIgnoresClaudeUsage [
 
@@ -345,6 +441,31 @@ TokenConsumerPresenterTest >> testSelectingAProfileWithAutoFillDoesNotFillIt [
 	usage week: 41.2 resetAt: nil.
 	presenter := self newPresenter.
 	self assert: presenter weekInput number equals: 10
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testShowingTheProfileAgainPutsItBackInPlace [
+
+	| layout position |
+	layout := presenter layout.
+	position := layout presenters indexOf: presenter profileInfo.
+	presenter hideProfileCheckBox state: true.
+	presenter hideProfileCheckBox state: false.
+	self assert: presenter layout identicalTo: layout.
+	self assert: (layout presenters indexOf: presenter profileInfo) equals: position.
+	self assert: (layout constraintsFor: presenter profileInfo) height equals: presenter profileInfoHeight
+]
+
+{ #category : 'tests - hiding the profile' }
+TokenConsumerPresenterTest >> testShowingTheProfileAgainPutsTheDayTableBackInPlace [
+
+	| layout position |
+	layout := presenter layout.
+	position := layout presenters indexOf: presenter planTable.
+	presenter hideProfileCheckBox state: true.
+	presenter hideProfileCheckBox state: false.
+	self assert: (layout presenters indexOf: presenter planTable) equals: position.
+	self assert: (layout constraintsFor: presenter planTable) isExpand
 ]
 
 { #category : 'tests' }
